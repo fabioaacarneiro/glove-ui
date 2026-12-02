@@ -368,7 +368,7 @@ static char *icon[] = {
         assert!(super::load_xpm("\"2 2 1 1\", \". c #000\", \"..\"").is_none());
         assert!(super::load_xpm("not an image").is_none());
         // The real icons on this computer, when present.
-        for f in ["/opt/eclipse/jee-2026-09/eclipse/icon.xpm", "/usr/share/pixmaps/python3.13.xpm"] {
+        for f in ["/opt/eclipse/jee-2026-09/eclipse/icon.xpm", "/opt/sts-5.4.0.RELEASE/icon.xpm", "/usr/share/pixmaps/python3.13.xpm"] {
             if let Ok(t) = std::fs::read_to_string(f) {
                 let pm = super::load_xpm(&t).unwrap_or_else(|| panic!("{f}"));
                 assert!(pm.pixels().iter().any(|p| p.alpha() > 0), "{f}");

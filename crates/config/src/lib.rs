@@ -5,7 +5,7 @@
 pub use glove_i18n::{idioma, tr, tr_dyn, virgula};
 
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub mod arquivos;
 pub mod audio;
@@ -437,12 +437,8 @@ pub fn desktop_icon(app_id: &str) -> Option<String> {
     if let Some(v) = cache.lock().ok()?.get(&key) {
         return v.clone();
     }
-    let mut dirs = vec![std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share/applications")).unwrap_or_default()];
-    let data = std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
-    dirs.extend(data.split(':').filter(|d| !d.is_empty()).map(|d| PathBuf::from(d).join("applications")));
-    dirs.push(PathBuf::from("/var/lib/flatpak/exports/share/applications"));
     let mut found = None;
-    'all: for d in dirs {
+    'all: for d in desktop_dirs() {
         let Ok(rd) = std::fs::read_dir(&d) else { continue };
         for e in rd.flatten() {
             let stem = e.path().file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
@@ -460,6 +456,94 @@ pub fn desktop_icon(app_id: &str) -> Option<String> {
     }
     if let Ok(mut c) = cache.lock() {
         c.insert(key, found.clone());
+    }
+    found
+}
+
+/// The folders with the .desktop files of the apps, the user's first.
+fn desktop_dirs() -> Vec<PathBuf> {
+    let mut dirs = vec![std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share/applications")).unwrap_or_default()];
+    let data = std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
+    dirs.extend(data.split(':').filter(|d| !d.is_empty()).map(|d| PathBuf::from(d).join("applications")));
+    dirs.push(PathBuf::from("/var/lib/flatpak/exports/share/applications"));
+    dirs
+}
+
+/// The program an `Exec=` line starts: its first word, past `env VAR=value` and quotes.
+pub fn exec_program(exec: &str) -> Option<String> {
+    // Words, with "quoted parts" kept whole.
+    let mut words = Vec::new();
+    let mut cur = String::new();
+    let mut quote = None;
+    for c in exec.trim().chars() {
+        match (quote, c) {
+            (None, '"' | '\'') => quote = Some(c),
+            (Some(q), c) if c == q => quote = None,
+            (None, c) if c.is_whitespace() => {
+                if !cur.is_empty() {
+                    words.push(std::mem::take(&mut cur));
+                }
+            }
+            _ => cur.push(c),
+        }
+    }
+    if !cur.is_empty() {
+        words.push(cur);
+    }
+    let mut it = words.into_iter();
+    let mut w = it.next()?;
+    if w == "env" || w.ends_with("/env") {
+        w = it.find(|w| !w.contains('=') && !w.starts_with('-'))?;
+    }
+    (!w.is_empty() && !w.starts_with('%')).then_some(w)
+}
+
+/// Whether the program of an `Exec=` (`prog`, with the `Path=` of the entry) is the file `exe`:
+/// the same path, or the same name when the entry gives only a name.
+pub fn exec_matches(prog: &str, path: Option<&str>, exe: &Path) -> bool {
+    let p = Path::new(prog);
+    if p.is_absolute() {
+        return p == exe;
+    }
+    if prog.contains('/') {
+        return path.is_some_and(|d| Path::new(d).join(p) == exe);
+    }
+    exe.file_name().is_some_and(|n| n == prog)
+}
+
+/// The icon (Icon=) of the app whose .desktop starts the program `exe` (for the windows
+/// whose app_id matches no .desktop, as the Eclipse ones, which say only "java"). Kept after
+/// the first search.
+pub fn desktop_icon_for_exe(exe: &Path) -> Option<String> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, Option<String>>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(v) = cache.lock().ok()?.get(exe) {
+        return v.clone();
+    }
+    let mut found = None;
+    'all: for d in desktop_dirs() {
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        for e in rd.flatten() {
+            if e.path().extension().is_none_or(|x| x != "desktop") {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(e.path()) else { continue };
+            // Only the main entry (not the actions after it).
+            let main = text.split("\n[").next().unwrap_or("");
+            let field = |k: &str| main.lines().find_map(|l| l.strip_prefix(k)).map(|v| v.trim().to_string());
+            let Some(prog) = field("Exec=").as_deref().and_then(exec_program) else { continue };
+            if exec_matches(&prog, field("Path=").as_deref(), exe) {
+                if let Some(i) = field("Icon=") {
+                    found = Some(i);
+                    break 'all;
+                }
+            }
+        }
+    }
+    if let Ok(mut c) = cache.lock() {
+        c.insert(exe.to_path_buf(), found.clone());
     }
     found
 }
@@ -1767,6 +1851,30 @@ app_id = "meu.app"
         assert!(c.dock_apps.iter().any(|a| a.app_id == "meu.app"));
         assert!(c.dock_apps.iter().any(|a| a.app_id == "glove.Chess"));
         assert!(!c.migrate());
+    }
+}
+
+#[cfg(test)]
+mod exec_tests {
+    use super::*;
+
+    #[test]
+    fn exec_program_of_desktop_lines() {
+        assert_eq!(exec_program("/opt/sts-5.4.0.RELEASE/SpringToolsForEclipse %F").as_deref(), Some("/opt/sts-5.4.0.RELEASE/SpringToolsForEclipse"));
+        assert_eq!(exec_program("env GDK_BACKEND=x11 gimp %U").as_deref(), Some("gimp"));
+        assert_eq!(exec_program("\"/opt/My App/app\" --x").as_deref(), Some("/opt/My App/app"));
+        assert_eq!(exec_program("'kate' -b %U").as_deref(), Some("kate"));
+        assert_eq!(exec_program("").as_deref(), None);
+    }
+
+    #[test]
+    fn exec_matches_the_running_program() {
+        let exe = Path::new("/opt/sts-5.4.0.RELEASE/SpringToolsForEclipse");
+        assert!(exec_matches("/opt/sts-5.4.0.RELEASE/SpringToolsForEclipse", None, exe));
+        assert!(exec_matches("SpringToolsForEclipse", None, exe));
+        assert!(exec_matches("./SpringToolsForEclipse", Some("/opt/sts-5.4.0.RELEASE"), exe));
+        assert!(!exec_matches("/usr/bin/SpringToolsForEclipse", None, exe));
+        assert!(!exec_matches("java", None, exe));
     }
 }
 
