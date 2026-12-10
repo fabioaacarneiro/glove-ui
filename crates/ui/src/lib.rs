@@ -51,3 +51,4 @@ pub use glove_paint::icons::Glyph;
 /// Visual do app: seguir as Preferências, sempre clássico ou sempre moderno (`set_visual(Visual::Modern)` antes do `run`).
 pub use glove_paint::theme::{set_visual, Visual};
 pub use ui::Cursor;
+pub use ui::DragImage;

@@ -72,6 +72,40 @@ pub fn badge(path: &Path) -> Option<String> {
     (!e.is_empty() && e.chars().count() <= 5).then_some(e)
 }
 
+/// The color of an extension's badge (the color people know the language by); plain text
+/// and the unknown ones stay grey.
+pub fn badge_color(ext: &str) -> (u8, u8, u8) {
+    match ext.to_ascii_lowercase().as_str() {
+        "js" | "mjs" | "cjs" | "jsx" => (214, 168, 0),
+        "ts" | "tsx" => (49, 120, 198),
+        "rs" => (206, 90, 38),
+        "py" => (55, 118, 171),
+        "java" | "jar" => (200, 60, 40),
+        "kt" | "kts" => (127, 82, 255),
+        "c" | "h" => (85, 85, 170),
+        "cpp" | "cc" | "cxx" | "hpp" => (0, 89, 156),
+        "cs" => (104, 33, 122),
+        "go" => (0, 160, 200),
+        "rb" => (204, 52, 45),
+        "php" => (119, 123, 180),
+        "swift" => (240, 81, 56),
+        "lua" => (0, 0, 128),
+        "sh" | "bash" | "zsh" | "fish" => (60, 150, 60),
+        "html" | "htm" => (228, 77, 38),
+        "css" | "scss" | "sass" | "less" => (102, 51, 153),
+        "json" => (40, 140, 90),
+        "xml" | "svg" => (230, 120, 20),
+        "yaml" | "yml" => (203, 23, 30),
+        "toml" | "ini" | "conf" | "cfg" => (156, 66, 33),
+        "md" | "markdown" => (50, 50, 60),
+        "sql" => (0, 117, 143),
+        "csv" | "tsv" => (33, 115, 70),
+        "vue" => (65, 184, 131),
+        "dart" => (1, 117, 194),
+        _ => (140, 140, 146),
+    }
+}
+
 thread_local! {
     static FONTS: (Option<Fonts>, Option<Fonts>) = (Fonts::load_mono(), Fonts::load_system());
 }
@@ -127,7 +161,7 @@ pub fn render(text: &str, badge: Option<&str>, size: u32) -> Option<Pixmap> {
                 mono.draw(&mut c, &cut, px + margin, y + font, font, false, rgba(46, 46, 52, 255));
             }
         }
-        // A extensão grande, em cinza, por cima do conteúdo.
+        // A extensão grande, na cor do tipo, por cima do conteúdo.
         if let (Some(sys), Some(b)) = (sys, badge.filter(|_| s >= MIN_SIZE)) {
             let mut fs = pw * 0.24;
             let mut w = sys.measure(b, fs, true);
@@ -136,7 +170,8 @@ pub fn render(text: &str, badge: Option<&str>, size: u32) -> Option<Pixmap> {
                 w = sys.measure(b, fs, true);
             }
             let (ex, ey) = (px + (pw - w) / 2.0, py + ph * 0.66 + fs * 0.4);
-            sys.draw(&mut c, b, ex, ey, fs, true, rgba(140, 140, 146, 215));
+            let (r, g, bl) = badge_color(b);
+            sys.draw(&mut c, b, ex, ey, fs, true, rgba(r, g, bl, 225));
         }
     });
     // A dobra do canto: o verso da folha, cinza claro.
@@ -301,6 +336,13 @@ mod tests {
         assert_eq!(side_step(64), 64);
         assert_eq!(side_step(65), 96);
         assert_eq!(side_step(5000), 1024);
+    }
+
+    #[test]
+    fn badges_have_the_language_color() {
+        assert_eq!(badge_color("JS"), (214, 168, 0));
+        assert_ne!(badge_color("CSS"), badge_color("TXT"));
+        assert_eq!(badge_color("TXT"), (140, 140, 146));
     }
 
     #[test]

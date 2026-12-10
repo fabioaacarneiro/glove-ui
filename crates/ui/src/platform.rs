@@ -256,6 +256,10 @@ struct Win {
     /// When the pending "wake up" timer (ui.wake_after) fires: a sooner request gets a
     /// timer of its own (a later one would swallow it).
     wake_pending: Option<std::time::Instant>,
+    /// When the frame being drawn started (for [`AnimLog`]).
+    frame_t0: Option<std::time::Instant>,
+    /// The frames of the running animation, to log it if it stuttered.
+    anim_log: Option<AnimLog>,
     /// Mudança de tamanho pedida pelo app, animada: (de, para, início, duração).
     size_anim: Option<((u32, u32), (u32, u32), std::time::Instant, Duration)>,
     /// Mínimo pedido pelo app com `set_window_min_size` (o último enviado ao compositor).
@@ -354,6 +358,61 @@ use smithay_client_toolkit::reexports::protocols::xdg::shell::client::xdg_toplev
 const RESIZE_BAND: f32 = 5.0;
 /// Near a corner (this far along the edge, in points), the band resizes in both directions.
 const RESIZE_CORNER: f32 = 16.0;
+
+/// The frames of an animation (from the first frame that asks for the next one to the
+/// first that does not). One line goes to the log when it ends if some frame came late,
+/// so a stutter on a real machine leaves its numbers in the session log.
+struct AnimLog {
+    start: std::time::Instant,
+    last: std::time::Instant,
+    frames: u32,
+    longest_gap: Duration,
+    longest_draw: Duration,
+    total_draw: Duration,
+}
+
+impl AnimLog {
+    /// A late frame: more than this since the one before.
+    const LATE: Duration = Duration::from_millis(25);
+
+    /// Notes a frame (`animating`: it asks for the next one; `drew`: how long it took).
+    /// Returns the line to log when a stuttering animation ends.
+    fn step(log: &mut Option<AnimLog>, animating: bool, drew: Duration, win: (u32, u32, f64, bool)) -> Option<String> {
+        let now = std::time::Instant::now();
+        let Some(a) = log.as_mut() else {
+            if animating {
+                *log = Some(AnimLog { start: now, last: now, frames: 1, longest_gap: Duration::ZERO, longest_draw: drew, total_draw: drew });
+            }
+            return None;
+        };
+        a.longest_gap = a.longest_gap.max(now - a.last);
+        a.longest_draw = a.longest_draw.max(drew);
+        a.total_draw += drew;
+        a.frames += 1;
+        a.last = now;
+        if animating {
+            return None;
+        }
+        let a = log.take()?;
+        if a.frames < 6 || a.longest_gap <= Self::LATE {
+            return None;
+        }
+        let span = a.last - a.start;
+        Some(format!(
+            "animation stuttered: {} frames in {:?} ({:.0} fps), longest gap {:?}, the app's pass {:?} on average and {:?} at most; window {}x{} at scale {} ({})",
+            a.frames,
+            span,
+            a.frames as f64 / span.as_secs_f64().max(0.001),
+            a.longest_gap,
+            a.total_draw / a.frames,
+            a.longest_draw,
+            win.0,
+            win.1,
+            win.2,
+            if win.3 { "GPU" } else { "CPU" }
+        ))
+    }
+}
 
 /// The longest wait that counts as an animation's next frame ([`Ui::wake_after`]).
 const ANIM_FRAME: Duration = Duration::from_millis(17);
@@ -514,6 +573,8 @@ impl Shells {
             ops_valid: false,
             forced: Vec::new(),
             wake_pending: None,
+            frame_t0: None,
+            anim_log: None,
             size_anim: None,
             min: None,
             chosen: (None, None),
@@ -1483,6 +1544,7 @@ impl<A: App> Runner<A> {
         // The previous frame was committed and shown: its retired tiles can go.
         self.w.retired.clear();
         let t0 = std::time::Instant::now();
+        self.w.frame_t0 = Some(t0);
         // Redesenho parcial: se só as animações pediram este quadro (nenhum
         // evento, nada do app), refaz só a área delas; o resto do canvas já
         // está certo desde o quadro anterior.
@@ -2179,6 +2241,13 @@ impl<A: App> Runner<A> {
                 self.others.push(win);
             }
         }
+        // Once per frame (the first pass; the others are taken as the same frame).
+        if let Some(t0) = self.w.frame_t0.take() {
+            let animating = self.w.mem.wake_after.is_some_and(|d| d <= ANIM_FRAME);
+            if let Some(line) = AnimLog::step(&mut self.w.anim_log, animating, t0.elapsed(), (self.w.width, self.w.height, self.w.scale, self.w.gpu_main)) {
+                eprintln!("glove-ui [{}]: {line}", self.w.app_id);
+            }
+        }
         if let Some(mut d) = self.w.mem.wake_after.take() {
             // An animation (a frame every ~16ms) follows the screen: it draws when the
             // compositor answers this frame (paced by the display), not on a timer of its
@@ -2265,7 +2334,8 @@ impl<A: App> Runner<A> {
             self.clip_files = Some((paths, cut));
         }
         if let Some(paths) = self.w.mem.drag_out.take() {
-            self.start_drag(paths);
+            let image = self.w.mem.drag_image.take();
+            self.start_drag(paths, image);
         }
         // Não deu para abrir a lista na superfície própria: mais uma passada a
         // desenha dentro da janela.
@@ -2559,11 +2629,14 @@ impl<A: App> Runner<A> {
 
     /// Começa a arrastar arquivos (para outra janela, outro app, a mesa), com um
     /// ícone do arquivo seguindo o mouse.
-    fn start_drag(&mut self, paths: Vec<std::path::PathBuf>) {
+    fn start_drag(&mut self, paths: Vec<std::path::PathBuf>, image: Option<crate::ui::DragImage>) {
         if paths.is_empty() || self.data_manager.is_none() || self.data_device.is_none() {
             return;
         }
-        let icon = self.drag_icon_surface(&paths);
+        let icon = match image {
+            Some(img) => self.drag_image_surface(&img).or_else(|| self.drag_icon_surface(&paths)),
+            None => self.drag_icon_surface(&paths),
+        };
         let (Some(m), Some(d)) = (&self.data_manager, &self.data_device) else { return };
         let src = m.create_drag_and_drop_source(&self.qh, crate::clipfiles::mimes(&paths), DndAction::Copy | DndAction::Move);
         src.start_drag(d, self.w.window.wl_surface(), icon.as_ref(), self.press_serial);
@@ -2608,6 +2681,32 @@ impl<A: App> Runner<A> {
         let surface = self.shells.compositor.create_surface(&self.qh);
         surface.set_buffer_scale(k);
         buffer.attach_to(&surface).ok()?;
+        surface.damage_buffer(0, 0, pw, ph);
+        surface.commit();
+        Some(surface)
+    }
+
+    /// The surface of a picture given by the app, placed so its `hot` point is under the
+    /// mouse (the offset of the surface; the compositor draws it there).
+    fn drag_image_surface(&mut self, img: &crate::ui::DragImage) -> Option<wl_surface::WlSurface> {
+        let (pw, ph) = (img.pixmap.width() as i32, img.pixmap.height() as i32);
+        let k = img.scale.round().max(1.0) as i32;
+        let (buffer, dst) = self.pool.create_buffer(pw, ph, pw * 4, wl_shm::Format::Argb8888).ok()?;
+        for (d, s) in dst.chunks_exact_mut(4).zip(img.pixmap.data().chunks_exact(4)) {
+            d[0] = s[2];
+            d[1] = s[1];
+            d[2] = s[0];
+            d[3] = s[3];
+        }
+        let surface = self.shells.compositor.create_surface(&self.qh);
+        surface.set_buffer_scale(k);
+        let (dx, dy) = (-img.hot.0.round() as i32, -img.hot.1.round() as i32);
+        if smithay_client_toolkit::reexports::client::Proxy::version(&surface) >= 5 {
+            buffer.attach_to(&surface).ok()?;
+            surface.offset(dx, dy);
+        } else {
+            surface.attach(Some(buffer.wl_buffer()), dx, dy);
+        }
         surface.damage_buffer(0, 0, pw, ph);
         surface.commit();
         Some(surface)

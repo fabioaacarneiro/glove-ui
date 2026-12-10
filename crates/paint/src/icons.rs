@@ -901,6 +901,12 @@ fn emblem(pm: &mut Canvas, k: FolderKind, cx: f32, cy: f32, s: f32, col: Color) 
 
 /// Marca de atalho: setinha curva num quadradinho branco, no canto de baixo à esquerda.
 pub fn alias_badge(pm: &mut Canvas, x: f32, y: f32, s: f32) {
+    // A white badge with a black arrow also in the dark theme (the dark remap made it a
+    // dark grey square, hard to see on the icon).
+    crate::draw::true_colors(pm, |pm| alias_badge_colors(pm, x, y, s));
+}
+
+fn alias_badge_colors(pm: &mut Canvas, x: f32, y: f32, s: f32) {
     let b = s * 0.32;
     let (bx, by) = (x + s * 0.08, y + s - b - s * 0.06);
     pm.fill(rrect(bx, by, b, b, b * 0.18), &solid(Color::WHITE));

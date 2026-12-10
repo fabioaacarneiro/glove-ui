@@ -29,6 +29,7 @@ const GL_TEXTURE0: u32 = 0x84C0;
 const GL_TEXTURE_MIN_FILTER: u32 = 0x2801;
 const GL_TEXTURE_MAG_FILTER: u32 = 0x2800;
 const GL_NEAREST: i32 = 0x2600;
+const GL_LINEAR: i32 = 0x2601;
 const GL_TEXTURE_WRAP_S: u32 = 0x2802;
 const GL_TEXTURE_WRAP_T: u32 = 0x2803;
 const GL_CLAMP_TO_EDGE: i32 = 0x812F;
@@ -155,6 +156,9 @@ struct Atlas {
 /// The painter: the GL functions and what it keeps on the GPU (program, atlas of letters,
 /// page of pictures). Its GL objects belong to the context that was current at the first
 /// `draw`.
+/// The most pictures kept as textures (the items of a Files view in motion fit).
+const MAX_CACHED: usize = 160;
+
 pub struct Painter {
     _lib: Library,
     gl: Gles,
@@ -179,7 +183,7 @@ pub struct Painter {
     /// `glVertexAttribDivisor` (GLES 3): the compositor (smithay) draws instanced and leaves
     /// a divisor on an attribute; with it every corner would read the same coordinates.
     divisor: Option<unsafe extern "C" fn(u32, u32)>,
-    /// The pictures that do not change (`GCmd::Cached`), kept as textures: id → (texture,
+    /// The pictures that do not change (`GCmd::Cached`, `GCmd::Sprite`), kept as textures: id → (texture,
     /// last use).
     cached: HashMap<u64, (u32, u64)>,
     tick: u64,
@@ -444,7 +448,7 @@ impl Painter {
 
     /// The texture of a picture that does not change (sent the first time; the oldest ones
     /// go when there are many).
-    unsafe fn cached_tex(&mut self, id: u64, w: i32, h: i32, data: &[u8]) -> u32 {
+    unsafe fn cached_tex(&mut self, id: u64, w: i32, h: i32, data: &[u8], smooth: bool) -> u32 {
         self.tick += 1;
         let tick = self.tick;
         if let Some(e) = self.cached.get_mut(&id) {
@@ -453,7 +457,7 @@ impl Painter {
         }
         unsafe {
             let gl = &self.gl;
-            if self.cached.len() >= 48 {
+            if self.cached.len() >= MAX_CACHED {
                 if let Some((&old, &(t, _))) = self.cached.iter().min_by_key(|(_, (_, used))| *used) {
                     (gl.glDeleteTextures)(1, &t);
                     self.cached.remove(&old);
@@ -463,7 +467,8 @@ impl Painter {
             (gl.glGenTextures)(1, &mut t);
             (gl.glActiveTexture)(GL_TEXTURE0 + 1);
             (gl.glBindTexture)(GL_TEXTURE_2D, t);
-            for (k, v) in [(GL_TEXTURE_MIN_FILTER, GL_NEAREST), (GL_TEXTURE_MAG_FILTER, GL_NEAREST), (GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE), (GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)] {
+            let filter = if smooth { GL_LINEAR } else { GL_NEAREST };
+            for (k, v) in [(GL_TEXTURE_MIN_FILTER, filter), (GL_TEXTURE_MAG_FILTER, filter), (GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE), (GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)] {
                 (gl.glTexParameteri)(GL_TEXTURE_2D, k, v);
             }
             (gl.glTexImage2D)(GL_TEXTURE_2D, 0, GL_RGBA as i32, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, data.as_ptr() as *const c_void);
@@ -603,7 +608,7 @@ impl Painter {
                         if x0 >= x1 || y0 >= y1 {
                             continue;
                         }
-                        let tex = self.cached_tex(*id, cw, ch, data);
+                        let tex = self.cached_tex(*id, cw, ch, data, false);
                         let Some((_, _, u_isize, _, _)) = self.prog else { continue };
                         let gl = &self.gl;
                         (gl.glActiveTexture)(GL_TEXTURE0 + 1);
@@ -614,6 +619,34 @@ impl Painter {
                         let uv = [(x0 - x) as f32, (y0 - y) as f32, (x1 - x) as f32, (y1 - y) as f32];
                         Self::quad(&mut self.verts, r, uv, [1.0; 4], 1);
                         // Drawn now, with this texture (no page of pictures in it).
+                        self.page_h = 0;
+                        self.flush();
+                    }
+                    GCmd::Sprite { dst, w: sw, h: sh, id, data, clip } => {
+                        self.flush();
+                        let (sw, sh) = (*sw as i32, *sh as i32);
+                        let (dw, dh) = (dst[2] - dst[0], dst[3] - dst[1]);
+                        if data.len() < (sw * sh * 4) as usize || dw <= 0.0 || dh <= 0.0 {
+                            continue;
+                        }
+                        // Cropped to the clip, the picture's coordinates cut in proportion.
+                        let x0 = dst[0].max(clip[0] as f32);
+                        let y0 = dst[1].max(clip[1] as f32);
+                        let x1 = dst[2].min(clip[2] as f32);
+                        let y1 = dst[3].min(clip[3] as f32);
+                        if x0 >= x1 || y0 >= y1 {
+                            continue;
+                        }
+                        let (fx, fy) = (sw as f32 / dw, sh as f32 / dh);
+                        let uv = [(x0 - dst[0]) * fx, (y0 - dst[1]) * fy, (x1 - dst[0]) * fx, (y1 - dst[1]) * fy];
+                        let tex = self.cached_tex(*id, sw, sh, data, true);
+                        let Some((_, _, u_isize, _, _)) = self.prog else { continue };
+                        let gl = &self.gl;
+                        (gl.glActiveTexture)(GL_TEXTURE0 + 1);
+                        (gl.glBindTexture)(GL_TEXTURE_2D, tex);
+                        (gl.glActiveTexture)(GL_TEXTURE0);
+                        (gl.glUniform2f)(u_isize, sw as f32, sh as f32);
+                        Self::quad(&mut self.verts, [x0, y0, x1, y1], uv, [1.0; 4], 1);
                         self.page_h = 0;
                         self.flush();
                     }

@@ -567,6 +567,14 @@ pub struct ScreenInfo {
     pub refresh_mhz: i32,
 }
 
+/// What follows the mouse while files are dragged: a picture drawn at [`Ui::drag_scale`],
+/// and the point of it (in points) that stays under the mouse.
+pub struct DragImage {
+    pub pixmap: glove_paint::Pixmap,
+    pub scale: f32,
+    pub hot: (f32, f32),
+}
+
 /// Memória que sobrevive entre quadros.
 #[derive(Default)]
 pub struct Memory {
@@ -618,6 +626,8 @@ pub struct Memory {
     pub(crate) paste_files: bool,
     /// Arrastar arquivos para fora (outra janela, outro app, a mesa).
     pub(crate) drag_out: Option<Vec<std::path::PathBuf>>,
+    /// The picture that follows the mouse in that drag (see [`DragImage`]).
+    pub(crate) drag_image: Option<DragImage>,
     /// Algo sendo arrastado por cima desta janela (de qualquer app).
     pub(crate) dnd_hover: bool,
     /// Arquivos soltos aqui são só lidos (ex.: o Terminal escreve o caminho): pede "copiar", nunca "mover".
@@ -737,6 +747,7 @@ impl Memory {
         self.clip_files = None;
         self.paste_files = false;
         self.drag_out = None;
+        self.drag_image = None;
         self.paste_req = None;
         self.resize_req = false;
         self.glove_cmds.clear();
@@ -1413,6 +1424,18 @@ impl<'a> Ui<'a> {
     /// Começa a arrastar arquivos para fora da janela (chame com o botão apertado).
     pub fn start_drag_files(&mut self, paths: &[std::path::PathBuf]) {
         self.mem.drag_out = Some(paths.to_vec());
+    }
+
+    /// Like [`Ui::start_drag_files`], with the items themselves following the mouse (as
+    /// they were drawn in the window), held at the point where they were grabbed.
+    pub fn start_drag_files_with(&mut self, paths: &[std::path::PathBuf], image: DragImage) {
+        self.mem.drag_out = Some(paths.to_vec());
+        self.mem.drag_image = Some(image);
+    }
+
+    /// The pixel scale to draw a [`DragImage`] at (whole: the picture is a surface of its own).
+    pub fn drag_scale(&self) -> f32 {
+        self.c.scale.ceil().max(1.0)
     }
 
     /// Arquivos soltos nesta janela só são lidos (o app não os move): o arrastar vira "copiar".

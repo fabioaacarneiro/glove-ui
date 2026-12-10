@@ -1134,6 +1134,25 @@ impl Canvas {
         self.visible(b.x() - pad, b.y() - pad, b.width() + pad * 2.0, b.height() + pad * 2.0)
     }
 
+    /// Draws a picture that does not change (`id` names it: a new picture needs a new id),
+    /// scaled by `f` with its corner at `(x, y)` points, not rounded to the pixel. On the GPU
+    /// it is kept as a texture and moved and scaled there (sent once); on the CPU it is
+    /// painted with smoothing. For what moves every frame of an animation.
+    pub fn draw_sprite(&mut self, id: u64, img: tiny_skia::PixmapRef, data: &std::rc::Rc<Vec<u8>>, x: f32, y: f32, f: f32) {
+        let k = self.scale;
+        let dst = [x * k, y * k, x * k + img.width() as f32 * f, y * k + img.height() as f32 * f];
+        if self.gpu.is_some() {
+            if let Some(clip) = self.gpu_begin() {
+                if let Some(g) = &mut self.gpu {
+                    g.cmds.push(crate::gpu::GCmd::Sprite { dst, w: img.width(), h: img.height(), id, data: data.clone(), clip });
+                }
+            }
+            return;
+        }
+        let paint = PixmapPaint { quality: tiny_skia::FilterQuality::Bilinear, ..Default::default() };
+        self.draw_pixmap_t(img, &paint, Transform::from_scale(f, f).post_translate(dst[0], dst[1]));
+    }
+
     /// Desenha um pixmap com uma transformação em pixels da imagem inteira.
     pub fn draw_pixmap_t(&mut self, img: tiny_skia::PixmapRef, paint: &PixmapPaint, t: Transform) {
         if self.rec.is_some() || self.empty {

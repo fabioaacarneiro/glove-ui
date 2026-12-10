@@ -30,6 +30,11 @@ pub enum GCmd {
     /// A picture that does not change (a menu shadow), kept by the GPU by `id`: sent once.
     /// At (x, y), cropped to `clip`.
     Cached { x: i32, y: i32, w: u32, h: u32, id: u64, data: Rc<Vec<u8>>, clip: [i32; 4] },
+    /// A picture that does not change, kept by the GPU by `id` (sent once) and drawn scaled
+    /// to `dst` (pixels, not rounded) with smoothing: what moves in an animation (the items
+    /// of a view changing in Files) is moved by the GPU, not painted again on the CPU and
+    /// sent as a new picture every frame. Cropped to `clip`.
+    Sprite { dst: [f32; 4], w: u32, h: u32, id: u64, data: Rc<Vec<u8>>, clip: [i32; 4] },
     /// Makes a rectangle transparent (what is under the window shows there).
     Clear { r: [i32; 4] },
     /// Multiplies what is there by `cov` (0 to 255, one byte per pixel, `w`×`h` at (x, y)):
@@ -163,6 +168,30 @@ pub fn replay(cmds: &[GCmd], pm: &mut tiny_skia::Pixmap) {
                             continue;
                         }
                         let s = ((row * *w as i32 + col) * 4) as usize;
+                        let a = img[s + 3] as u32;
+                        if a == 0 {
+                            continue;
+                        }
+                        let i = ((yy * pw + xx) * 4) as usize;
+                        let inv = 255 - a;
+                        for j in 0..4 {
+                            data[i + j] = (img[s + j] as u32 + (data[i + j] as u32 * inv + 127) / 255).min(255) as u8;
+                        }
+                    }
+                }
+            }
+            GCmd::Sprite { dst, w, h, data: img, clip, .. } => {
+                // On the CPU (a recording played back): the nearest pixel of the picture.
+                let [cx0, cy0, cx1, cy1] = [clip[0].max(0), clip[1].max(0), clip[2].min(pw), clip[3].min(ph)];
+                let (dw, dh) = (dst[2] - dst[0], dst[3] - dst[1]);
+                if dw <= 0.0 || dh <= 0.0 || img.len() < (*w * *h * 4) as usize {
+                    continue;
+                }
+                for yy in (dst[1].floor() as i32).max(cy0)..(dst[3].ceil() as i32).min(cy1) {
+                    let sy = (((yy as f32 + 0.5 - dst[1]) / dh * *h as f32) as i32).clamp(0, *h as i32 - 1);
+                    for xx in (dst[0].floor() as i32).max(cx0)..(dst[2].ceil() as i32).min(cx1) {
+                        let sx = (((xx as f32 + 0.5 - dst[0]) / dw * *w as f32) as i32).clamp(0, *w as i32 - 1);
+                        let s = ((sy * *w as i32 + sx) * 4) as usize;
                         let a = img[s + 3] as u32;
                         if a == 0 {
                             continue;
