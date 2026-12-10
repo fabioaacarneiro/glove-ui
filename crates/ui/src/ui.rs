@@ -72,6 +72,8 @@ enum SegLabel<'a> {
 /// Altura do cabeçalho das tabelas e recuo de cada nível da árvore.
 pub const TABLE_HEADER_H: f32 = 17.0;
 pub const TABLE_INDENT: f32 = 16.0;
+/// Raio dos cantos das áreas fundas (listas no Moderno).
+const WELL_R: f32 = 6.0;
 
 /// Coluna de uma tabela. `width` é relativa (as larguras dividem a área na proporção).
 /// `right` alinha à direita (números) e faz a primeira ordenação ser decrescente.
@@ -3571,7 +3573,12 @@ impl<'a> Ui<'a> {
         let row_h = 19.0;
         let content = rows.len() as f32 * row_h;
         let mut off = *self.mem.scroll.get(&id).unwrap_or(&0.0);
-        self.c.fill_rect(r.x, r.y, r.w, r.h, &solid(rgba(130, 130, 135, 255)));
+        // Moderno: uma área funda, de cantos redondos e borda suave; clássico: a moldura cinza.
+        let frame = r;
+        let modern = self.theme.modern;
+        if !modern {
+            self.c.fill_rect(r.x, r.y, r.w, r.h, &solid(rgba(130, 130, 135, 255)));
+        }
         let inner = self.scroll_area(Rect::new(r.x + 1.0, r.y + 1.0, r.w - 2.0, r.h - 2.0), &mut off, content, row_h);
         self.mem.scroll.insert(id, off);
         let r = Rect::new(r.x, r.y, inner.w + 2.0, r.h);
@@ -3586,7 +3593,11 @@ impl<'a> Ui<'a> {
             }
         }
 
-        self.c.fill_rect(r.x + 1.0, r.y + 1.0, r.w - 2.0, r.h - 2.0, &solid(Color::WHITE));
+        if modern {
+            self.well_fill(frame);
+        } else {
+            self.c.fill_rect(r.x + 1.0, r.y + 1.0, r.w - 2.0, r.h - 2.0, &solid(Color::WHITE));
+        }
         let first = (off / row_h).floor() as usize;
         let visible = (height / row_h).ceil() as usize + 1;
         for i in first..(first + visible).min(rows.len()) {
@@ -3609,7 +3620,35 @@ impl<'a> Ui<'a> {
                 self.fonts.draw(self.c, &t, r.x + text_x, y + 14.0, 12.0, false, if sel { Color::WHITE } else { ink() });
             }
         }
+        if modern {
+            self.well_edge(frame);
+        }
         changed
+    }
+
+    /// O fundo de uma área funda (Moderno): um pouco mais escuro que a janela no escuro,
+    /// branco no claro, com os cantos redondos.
+    fn well_fill(&mut self, r: Rect) {
+        let remap = std::mem::replace(&mut self.c.dark_remap, false);
+        let bg = if self.theme.dark { rgba(24, 24, 26, 255) } else { Color::WHITE };
+        self.c.fill(rrect(r.x, r.y, r.w, r.h, WELL_R), &solid(bg));
+        self.c.dark_remap = remap;
+    }
+
+    /// A borda de uma área funda (Moderno): uma sombra leve por dentro, no alto (como se
+    /// a área estivesse mais para dentro da janela), e um contorno fino e translúcido.
+    fn well_edge(&mut self, r: Rect) {
+        let remap = std::mem::replace(&mut self.c.dark_remap, false);
+        let dark = self.theme.dark;
+        let shade = if dark { 90 } else { 26 };
+        self.c.fill(rrect(r.x, r.y, r.w, 7.0, WELL_R), &vgrad(r.y, r.y + 7.0, &[(0.0, rgba(0, 0, 0, shade)), (1.0, rgba(0, 0, 0, 0))]));
+        let line = if dark { rgba(0, 0, 0, 120) } else { rgba(0, 0, 0, 34) };
+        self.c.stroke(rrect(r.x + 0.5, r.y + 0.5, r.w - 1.0, r.h - 1.0, WELL_R), &solid(line), 1.0);
+        if dark {
+            // Um brilho fino embaixo, por fora: a borda de baixo da "cavidade".
+            self.c.hline(r.x + WELL_R, r.y + r.h + 0.5, r.w - 2.0 * WELL_R, rgba(255, 255, 255, 18));
+        }
+        self.c.dark_remap = remap;
     }
 
     // -----------------------------------------------------------------------

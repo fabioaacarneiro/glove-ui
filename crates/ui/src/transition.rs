@@ -16,6 +16,13 @@ pub struct Transition {
     pub dir: f32,
 }
 
+/// Depuração: GLOVE_SLOW_ANIM=N deixa as transições N vezes mais lentas (para ver e
+/// capturar o meio do movimento).
+fn slow_factor() -> f32 {
+    static F: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *F.get_or_init(|| std::env::var("GLOVE_SLOW_ANIM").ok().and_then(|v| v.parse().ok()).filter(|f: &f32| *f >= 1.0).unwrap_or(1.0))
+}
+
 /// Curva suave (começa e termina devagar).
 pub fn smooth(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
@@ -32,7 +39,7 @@ impl Transition {
     /// Começa agora, durando `dur` (não começa com as animações desligadas).
     pub fn begin(&mut self, dur: Duration, dir: f32) {
         self.dir = dir;
-        self.dur = dur;
+        self.dur = dur.mul_f32(slow_factor());
         self.start = glove_config::window_animations().then(Instant::now);
     }
 
