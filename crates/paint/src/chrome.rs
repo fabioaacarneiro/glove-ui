@@ -1056,9 +1056,28 @@ pub fn dock_shelf(theme: &Theme, layout: &DockLayout, scene: &DockScene, scale: 
     Some(c)
 }
 
+/// The length and start of the Modern separator on a shelf `len` thick: 70%, centered.
+fn modern_separator_span(len: f32) -> (f32, f32) {
+    let part = (len * 0.7).round();
+    (part, ((len - part) / 2.0).round())
+}
+
 /// Divisória entre os apps e o resto (comprimento = espessura da prateleira).
 pub fn dock_separator(side: DockSide, len: f32, scale: f32) -> Option<Canvas> {
     let mut c = if side.vertical() { Canvas::new(len.max(1.0), 2.0, scale)? } else { Canvas::new(2.0, len.max(1.0), scale)? };
+    if crate::theme::modern() {
+        // Modern: a faint line over 70% of the shelf, centered (not edge to edge).
+        let (part, at) = modern_separator_span(len);
+        let (dark_line, light_line) = if crate::theme::dark() { (rgba(0, 0, 0, 40), rgba(255, 255, 255, 46)) } else { (rgba(0, 0, 0, 34), rgba(255, 255, 255, 90)) };
+        if side.vertical() {
+            c.hline(at, 0.0, part, dark_line);
+            c.hline(at, 1.0, part, light_line);
+        } else {
+            c.vline(0.0, at, part, dark_line);
+            c.vline(1.0, at, part, light_line);
+        }
+        return Some(c);
+    }
     if side.vertical() {
         c.hline(0.0, 0.0, len, rgba(0, 0, 0, 70));
         c.hline(0.0, 1.0, len, rgba(255, 255, 255, 190));
@@ -3580,6 +3599,17 @@ pub fn stack_fan(fonts: &Fonts, items: &[StackEntry], slots: usize, bend: f32, o
         c.stroke(pb.finish(), &solid(rgba(255, 255, 255, 255)), 2.0);
     }, hover == Some(StackPart::OpenFolder));
     Some(c)
+}
+
+#[cfg(test)]
+mod separator_tests {
+    #[test]
+    fn modern_separator_is_centered_at_seventy_percent() {
+        let (part, at) = super::modern_separator_span(60.0);
+        assert_eq!(part, 42.0);
+        assert_eq!(at, 9.0);
+        assert_eq!(at * 2.0 + part, 60.0);
+    }
 }
 
 #[cfg(test)]

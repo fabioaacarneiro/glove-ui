@@ -12,12 +12,17 @@ use std::time::{Duration, Instant};
 pub struct Transition {
     start: Option<Instant>,
     dur: Duration,
+    /// When the last frame drew it (see [`Transition::tick`]).
+    last: Option<Instant>,
     /// Um valor livre do app (ex.: o sentido do deslize: -1 voltar, +1 avançar).
     pub dir: f32,
 }
 
 /// Depuração: GLOVE_SLOW_ANIM=N deixa as transições N vezes mais lentas (para ver e
 /// capturar o meio do movimento).
+/// The most a transition moves on between two frames.
+const MAX_STEP: Duration = Duration::from_millis(25);
+
 fn slow_factor() -> f32 {
     static F: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
     *F.get_or_init(|| std::env::var("GLOVE_SLOW_ANIM").ok().and_then(|v| v.parse().ok()).filter(|f: &f32| *f >= 1.0).unwrap_or(1.0))
@@ -41,6 +46,7 @@ impl Transition {
         self.dir = dir;
         self.dur = dur.mul_f32(slow_factor());
         self.start = glove_config::window_animations().then(Instant::now);
+        self.last = None;
     }
 
     /// Andamento linear de 0 a 1 no instante `now` (1 sem transição).
@@ -67,7 +73,18 @@ impl Transition {
 
     /// O andamento com a curva de saída; enquanto corre, pede o próximo quadro.
     pub fn tick(&mut self, ui: &mut crate::Ui) -> f32 {
-        let p = self.progress();
+        // A late frame (the first one of a new view, a busy moment) does not make the motion
+        // jump: the clock moves on at most a frame and a half per frame drawn, so the items
+        // slow down for a moment instead of skipping part of the way.
+        let now = Instant::now();
+        if let (Some(s), Some(last)) = (self.start.as_mut(), self.last) {
+            let gap = now.saturating_duration_since(last);
+            if gap > MAX_STEP {
+                *s += gap - MAX_STEP;
+            }
+        }
+        self.last = Some(now);
+        let p = self.progress_at(now);
         if p < 1.0 {
             ui.wake_after(Duration::from_millis(16));
         } else {
