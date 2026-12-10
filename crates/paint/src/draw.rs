@@ -75,6 +75,18 @@ pub fn set_grad_remap(mode: (bool, bool)) -> (bool, bool) {
     GRAD_REMAP.with(|r| r.replace(mode))
 }
 
+/// Desenha `f` com as cores verdadeiras, em qualquer tema: sem clarear a tinta escura nem
+/// escurecer os fundos e degradês claros do modo escuro. Para objetos que têm a cor
+/// deles (o mostrador de um relógio, as peças do xadrez, a folha de um documento).
+pub fn true_colors<R>(c: &mut Canvas, f: impl FnOnce(&mut Canvas) -> R) -> R {
+    let remap = std::mem::replace(&mut c.dark_remap, false);
+    let grad = set_grad_remap((false, false));
+    let r = f(c);
+    set_grad_remap(grad);
+    c.dark_remap = remap;
+    r
+}
+
 /// Painéis do compositor (central de controle, avisos, busca…) nas aparências modernas:
 /// enquanto a guarda vive, os degradês cinza-claros ficam lisos (e escuros no escuro).
 /// Ao sair, volta o que estava.

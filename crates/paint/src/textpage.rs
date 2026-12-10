@@ -246,6 +246,12 @@ pub fn pending() -> bool {
     !cache().lock().unwrap_or_else(|e| e.into_inner()).pending.is_empty()
 }
 
+/// O lado (pixels) em que a folha é feita para um ícone de `px` pixels: o degrau acima.
+pub fn side_step(px: u32) -> u32 {
+    const STEPS: [u32; 11] = [32, 48, 64, 96, 128, 192, 256, 384, 512, 768, 1024];
+    STEPS.iter().copied().find(|&s| s >= px).unwrap_or(1024)
+}
+
 /// Desenha a folha pronta em `(x, y)` com `s` pontos de lado (no canvas de escala
 /// qualquer). Falso quando não há folha (o app desenha o ícone de sempre).
 pub fn draw_cached(c: &mut Canvas, path: &Path, stamp: u64, x: f32, y: f32, s: f32) -> bool {
@@ -253,7 +259,8 @@ pub fn draw_cached(c: &mut Canvas, path: &Path, stamp: u64, x: f32, y: f32, s: f
         return false;
     }
     let k = c.scale;
-    let side = (s * k).round() as u32;
+    // Em degraus: um ícone que muda de tamanho (nas transições) usa a mesma folha, escalada.
+    let side = side_step((s * k).round() as u32);
     let Lookup::Ready(pm) = cached(path, stamp, side) else { return false };
     let f = s * k / pm.width() as f32;
     let paint = tiny_skia::PixmapPaint { quality: tiny_skia::FilterQuality::Bilinear, ..Default::default() };
@@ -286,6 +293,14 @@ mod tests {
         let mut b = "maçã".as_bytes().to_vec();
         b.pop();
         assert!(looks_like_text(&b));
+    }
+
+    #[test]
+    fn sizes_go_in_steps() {
+        assert_eq!(side_step(20), 32);
+        assert_eq!(side_step(64), 64);
+        assert_eq!(side_step(65), 96);
+        assert_eq!(side_step(5000), 1024);
     }
 
     #[test]
