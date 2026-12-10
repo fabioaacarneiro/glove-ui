@@ -38,6 +38,12 @@ pub struct Files {
     pub recent_servers: Vec<String>,
     /// Servidores conectados aparecem na mesa.
     pub servers_on_desk: bool,
+    /// Largura da barra lateral (pontos, 120 a 400).
+    pub sidebar_width: f32,
+    /// Larguras das colunas da Lista (frações; vazio = as de fábrica).
+    pub list_widths: Vec<f32>,
+    /// Largura das colunas da visão em Colunas (pontos, 140 a 600).
+    pub column_width: f32,
 }
 
 impl Default for Files {
@@ -56,6 +62,9 @@ impl Default for Files {
             servers: Vec::new(),
             recent_servers: Vec::new(),
             servers_on_desk: true,
+            sidebar_width: 170.0,
+            list_widths: Vec::new(),
+            column_width: 200.0,
         }
     }
 }
@@ -391,5 +400,59 @@ mod tests {
         let f = Files { background: "#ff8000".into(), ..Default::default() };
         assert_eq!(f.background_rgb(), Some((255, 128, 0)));
         assert_eq!(Files::default().background_rgb(), None);
+    }
+}
+
+/// O nome proposto para uma pasta nova: "Pasta sem título", e se já existir,
+/// "Pasta sem título 1", "Pasta sem título 2"… (`exists` diz se o nome está tomado).
+pub fn untitled_name(exists: impl Fn(&str) -> bool) -> String {
+    let base = tr!("Pasta sem título").to_string();
+    if !exists(&base) {
+        return base;
+    }
+    (1..).map(|n| tr!("Pasta sem título {}", n)).find(|n| !exists(n)).unwrap_or(base)
+}
+
+/// O nome proposto para uma pasta nova dentro de `dir`.
+pub fn untitled_folder_name(dir: &Path) -> String {
+    untitled_name(|n| dir.join(n).symlink_metadata().is_ok())
+}
+
+/// O que há de errado com o nome escolhido para uma pasta nova em `dir` (`None` = pode criar).
+pub fn folder_name_problem(dir: &Path, name: &str) -> Option<String> {
+    let n = name.trim();
+    if n.is_empty() {
+        Some(tr!("Escreva um nome para a pasta.").to_string())
+    } else if n.contains('/') || n == "." || n == ".." {
+        Some(tr!("O nome não pode ter “/”.").to_string())
+    } else if dir.join(n).symlink_metadata().is_ok() {
+        Some(tr!("Já existe um item chamado “{}”.", n))
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod untitled_tests {
+    use super::*;
+
+    #[test]
+    fn numbers_from_one() {
+        assert_eq!(untitled_name(|_| false), "Pasta sem título");
+        let taken = ["Pasta sem título"];
+        assert_eq!(untitled_name(|n| taken.contains(&n)), "Pasta sem título 1");
+        let taken = ["Pasta sem título", "Pasta sem título 1"];
+        assert_eq!(untitled_name(|n| taken.contains(&n)), "Pasta sem título 2");
+    }
+
+    #[test]
+    fn problems() {
+        let dir = std::env::temp_dir().join(format!("glove-untitled-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(dir.join("Fotos"));
+        assert!(folder_name_problem(&dir, "  ").is_some());
+        assert!(folder_name_problem(&dir, "a/b").is_some());
+        assert!(folder_name_problem(&dir, "Fotos").is_some());
+        assert!(folder_name_problem(&dir, "Novas").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

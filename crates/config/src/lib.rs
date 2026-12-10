@@ -394,6 +394,9 @@ pub struct Appearance {
     /// guarda o que havia antes, devolvido ao desligar). Ligada também numa configuração
     /// antiga, sem o campo.
     pub app_theming: bool,
+    /// Animar transições dentro das janelas (Arquivos: trocar de visão, abrir pastas,
+    /// abrir o triângulo da Lista). Ligada também numa configuração antiga, sem o campo.
+    pub window_animations: bool,
 }
 
 /// As telas do sistema que têm tema próprio.
@@ -416,6 +419,18 @@ pub fn set_reduce_effects(on: bool) {
     REDUCE.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
+static WINDOW_ANIM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// As transições dentro das janelas: a opção ligada e "Reduzir efeitos" desligado.
+pub fn window_animations() -> bool {
+    WINDOW_ANIM.load(std::sync::atomic::Ordering::Relaxed) && !reduce_effects()
+}
+
+/// Liga ou desliga as transições nas janelas neste processo (o `Config::load` já faz isso).
+pub fn set_window_animations(on: bool) {
+    WINDOW_ANIM.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Duração de uma animação: com "Reduzir efeitos", quase nada (termina no quadro seguinte).
 pub fn anim(d: std::time::Duration) -> std::time::Duration {
     if reduce_effects() { std::time::Duration::from_millis(1) } else { d }
@@ -423,7 +438,7 @@ pub fn anim(d: std::time::Duration) -> std::time::Duration {
 
 impl Default for Appearance {
     fn default() -> Self {
-        Self { highlight: "blue".into(), double_click_minimizes: false, scroll_jump: false, recent_apps: 10, recent_docs: 10, icon_theme: String::new(), reduce_effects: false, system_theme: false, screen_session: String::new(), screen_login: String::new(), screen_boot: String::new(), cpu_drawing: false, app_theming: true }
+        Self { highlight: "blue".into(), double_click_minimizes: false, scroll_jump: false, recent_apps: 10, recent_docs: 10, icon_theme: String::new(), reduce_effects: false, system_theme: false, screen_session: String::new(), screen_login: String::new(), screen_boot: String::new(), cpu_drawing: false, app_theming: true, window_animations: true }
     }
 }
 
@@ -1385,6 +1400,7 @@ impl Config {
                     let _ = c.save();
                 }
                 set_reduce_effects(c.appearance.reduce_effects);
+                set_window_animations(c.appearance.window_animations);
                 c
             }
             Err(_) => {
@@ -1960,6 +1976,7 @@ mod app_theming_tests {
         let a: Appearance = toml::from_str("highlight = \"green\"\n").unwrap();
         assert!(a.app_theming);
         assert_eq!(a.highlight, "green");
+        assert!(a.window_animations);
         let off: Appearance = toml::from_str("app_theming = false\n").unwrap();
         assert!(!off.app_theming);
     }

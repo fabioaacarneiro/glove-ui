@@ -1261,7 +1261,9 @@ pub fn wrap_two_lines(fonts: &Fonts, text: &str, px: f32, bold: bool, max: f32) 
 /// branco com sombra; escolhido = fundo escuro no ícone e nome em pílula de
 /// destaque; `hot` = destino de um arrastar; `rename` = (texto, tudo escolhido).
 #[allow(clippy::too_many_arguments)]
-pub fn desk_icon(fonts: &Fonts, theme: &Theme, style: &DeskStyle, icon: Icon, link: bool, label: &str, tag: Option<Color>, selected: bool, hot: bool, rename: Option<(&str, bool)>, scale: f32) -> Option<Canvas> {
+/// `page`: a folha de um arquivo de texto (`textpage`), desenhada no lugar do ícone.
+#[allow(clippy::too_many_arguments)]
+pub fn desk_icon(fonts: &Fonts, theme: &Theme, style: &DeskStyle, icon: Icon, link: bool, label: &str, tag: Option<Color>, selected: bool, hot: bool, rename: Option<(&str, bool)>, page: Option<&tiny_skia::Pixmap>, scale: f32) -> Option<Canvas> {
     let (w, h) = style.cell();
     let mut c = Canvas::new(w, h, scale)?;
     let s = style.icon;
@@ -1269,7 +1271,14 @@ pub fn desk_icon(fonts: &Fonts, theme: &Theme, style: &DeskStyle, icon: Icon, li
     if selected || hot {
         c.fill(rrect(ix - 4.0, iy - 3.0, s + 8.0, s + 6.0, 6.0), &solid(rgba(0, 0, 0, if hot { 110 } else { 70 })));
     }
-    icons::draw(&mut c, fonts, icon, ix, iy, s, None);
+    match page {
+        Some(pm) => {
+            let f = s * scale / pm.width() as f32;
+            let paint = tiny_skia::PixmapPaint { quality: tiny_skia::FilterQuality::Bilinear, ..Default::default() };
+            c.draw_pixmap_t(pm.as_ref(), &paint, tiny_skia::Transform::from_scale(f, f).post_translate((ix * scale).round(), (iy * scale).round()));
+        }
+        None => icons::draw(&mut c, fonts, icon, ix, iy, s, None),
+    }
     if link {
         icons::alias_badge(&mut c, ix, iy, s);
     }
@@ -3173,6 +3182,8 @@ pub struct StackEntry<'a> {
     pub icon: Icon,
     pub name: String,
     pub thumb: Option<&'a tiny_skia::Pixmap>,
+    /// A miniatura é a folha de um arquivo de texto (`textpage`): sem a moldura de foto.
+    pub page: bool,
 }
 
 /// Margem da sombra em volta do painel (a textura é maior que o painel por ela).
@@ -3268,6 +3279,11 @@ pub fn stack_hit(fonts: &Fonts, total: usize, shown: usize, scroll: f32, x: f32,
 /// num quadrado de lado `s`.
 fn stack_icon(c: &mut Canvas, fonts: &Fonts, it: &StackEntry, ix: f32, iy: f32, s: f32) {
     match it.thumb {
+        Some(img) if it.page && img.width() > 0 => {
+            let k = s * c.scale / img.width() as f32;
+            let paint = tiny_skia::PixmapPaint { quality: tiny_skia::FilterQuality::Bilinear, ..Default::default() };
+            c.draw_pixmap_t(img.as_ref(), &paint, tiny_skia::Transform::from_scale(k, k).post_translate((ix * c.scale).round(), (iy * c.scale).round()));
+        }
         Some(img) if img.width() > 0 && img.height() > 0 => {
             let k = s / img.width().max(img.height()) as f32;
             let (dw, dh) = (img.width() as f32 * k, img.height() as f32 * k);
@@ -3418,6 +3434,31 @@ fn fan_dx(s: f32, bend: f32) -> f32 {
     bend * s.max(0.0).powf(2.0)
 }
 
+/// A inclinação máxima de um item do leque (graus).
+pub const FAN_TILT_MAX: f32 = 18.0;
+/// Espaço em cima do painel para as etiquetas inclinadas do alto.
+const FAN_TILT_PAD: f32 = 84.0;
+
+/// A inclinação (graus, no sentido do relógio) do item na posição `s`: acompanha a
+/// tangente da curva, como num leque (0 junto do Dock, mais no alto).
+pub fn fan_tilt(s: f32, bend: f32) -> f32 {
+    let slope = 2.0 * bend * s.max(0.0) / FAN_STEP;
+    (slope.atan().to_degrees() * 0.6).min(FAN_TILT_MAX)
+}
+
+/// O centro do ícone na posição `s` (o eixo em que o item gira).
+fn fan_pivot(slots: usize, bend: f32, s: f32) -> (f32, f32) {
+    let (ix, iy) = fan_pos(slots, bend, s);
+    (ix + FAN_ICON / 2.0, iy + FAN_ICON / 2.0)
+}
+
+/// O ponto (x, y) visto por um item girado `deg` em volta de `(cx, cy)`: girado ao contrário.
+fn unrotate(x: f32, y: f32, cx: f32, cy: f32, deg: f32) -> (f32, f32) {
+    let (sn, cs) = (-deg).to_radians().sin_cos();
+    let (dx, dy) = (x - cx, y - cy);
+    (cx + dx * cs - dy * sn, cy + dx * sn + dy * cs)
+}
+
 /// A curva que cabe em `room` pontos à direita do ícone de baixo.
 pub fn fan_bend_for(slots: usize, room: f32) -> f32 {
     let s = slots.max(1) as f32;
@@ -3435,7 +3476,7 @@ pub fn fan_slots(total: usize, room: f32) -> usize {
 /// para cima a partir do ícone no Dock, com os nomes à esquerda.
 pub fn fan_geom(slots: usize, bend: f32) -> (f32, f32, f32) {
     let w = FAN_LABEL + 6.0 + FAN_ICON + fan_dx(slots as f32, bend) + 6.0;
-    let h = (slots + 1) as f32 * FAN_STEP;
+    let h = (slots + 1) as f32 * FAN_STEP + FAN_TILT_PAD;
     (w, h, FAN_LABEL + 6.0 + FAN_ICON / 2.0)
 }
 
@@ -3456,6 +3497,8 @@ fn fan_label(fonts: &Fonts, name: &str) -> (String, f32) {
 pub fn fan_hit(fonts: &Fonts, names: &[String], slots: usize, bend: f32, off: f32, x: f32, y: f32) -> Option<StackPart> {
     let dentro = |s: f32, lw: f32| {
         let (ix, iy) = fan_pos(slots, bend, s);
+        let (cx, cy) = fan_pivot(slots, bend, s);
+        let (x, y) = unrotate(x, y, cx, cy, fan_tilt(s, bend));
         let (x0, x1) = (ix - 6.0 - lw, ix + FAN_ICON);
         x >= x0 && x < x1 && y >= iy - 3.0 && y < iy + FAN_ICON + 3.0
     };
@@ -3503,8 +3546,13 @@ pub fn stack_fan(fonts: &Fonts, items: &[StackEntry], slots: usize, bend: f32, o
         fonts.draw(&mut it, &t_lbl, lx + 9.0, ly + 14.5, 12.0, false, Color::WHITE);
         icon(&mut it, m + ix, 6.0);
         let k = c.scale;
-        let paint = tiny_skia::PixmapPaint { opacity: a, quality: tiny_skia::FilterQuality::Nearest, ..Default::default() };
-        c.draw_pixmap_t(it.pm.as_ref(), &paint, tiny_skia::Transform::from_translate(0.0, ((m + y0) * k).round()));
+        // Inclinado em volta do centro do ícone, seguindo a curva (o leque).
+        let deg = fan_tilt(s, bend);
+        let (px, py) = fan_pivot(slots, bend, s);
+        let quality = if deg.abs() > 0.05 { tiny_skia::FilterQuality::Bilinear } else { tiny_skia::FilterQuality::Nearest };
+        let paint = tiny_skia::PixmapPaint { opacity: a, quality, ..Default::default() };
+        let tf = tiny_skia::Transform::from_translate(0.0, ((m + y0) * k).round()).post_concat(tiny_skia::Transform::from_rotate_at(deg, (m + px) * k, (m + py) * k));
+        c.draw_pixmap_t(it.pm.as_ref(), &paint, tf);
     };
     let first = off.floor().max(0.0) as usize;
     for i in first..items.len().min(first + slots + 1) {
@@ -3532,4 +3580,48 @@ pub fn stack_fan(fonts: &Fonts, items: &[StackEntry], slots: usize, bend: f32, o
         c.stroke(pb.finish(), &solid(rgba(255, 255, 255, 255)), 2.0);
     }, hover == Some(StackPart::OpenFolder));
     Some(c)
+}
+
+#[cfg(test)]
+mod fan_tilt_tests {
+    use super::*;
+
+    #[test]
+    fn bottom_is_straight_top_is_tilted() {
+        assert_eq!(fan_tilt(0.0, FAN_BEND), 0.0);
+        let top = fan_tilt(FAN_MAX as f32, FAN_BEND);
+        assert!((8.0..=18.0).contains(&top), "topo: {top}°");
+        // Cresce com a posição e nunca passa do máximo.
+        assert!(fan_tilt(3.0, FAN_BEND) < fan_tilt(6.0, FAN_BEND));
+        assert!(fan_tilt(100.0, FAN_BEND) <= FAN_TILT_MAX);
+        // Sem curva (borda da tela), sem inclinação.
+        assert_eq!(fan_tilt(10.0, 0.0), 0.0);
+    }
+
+    #[test]
+    fn unrotate_undoes_the_rotation() {
+        let (cx, cy, deg) = (100.0f32, 50.0f32, 15.0f32);
+        // Um ponto 80 à esquerda do centro, girado 15° no sentido do relógio (y para baixo).
+        let (sn, cs) = deg.to_radians().sin_cos();
+        let (x, y) = (cx - 80.0 * cs, cy - 80.0 * sn);
+        let (ux, uy) = unrotate(x, y, cx, cy, deg);
+        assert!((ux - (cx - 80.0)).abs() < 1e-3 && (uy - cy).abs() < 1e-3);
+    }
+
+    #[test]
+    fn hit_follows_the_tilted_label() {
+        let Some(fonts) = crate::Fonts::load_system() else { return };
+        let names: Vec<String> = (0..FAN_MAX).map(|i| format!("arquivo-{i}.txt")).collect();
+        let slots = FAN_MAX;
+        let s = (slots - 1) as f32;
+        let i = slots - 1;
+        let (cx, cy) = fan_pivot(slots, FAN_BEND, s);
+        let deg = fan_tilt(s, FAN_BEND);
+        // O meio da etiqueta, antes de girar: à esquerda do ícone, na altura do centro.
+        let (_, lw) = fan_label(&fonts, &names[i]);
+        let d = FAN_ICON / 2.0 + 6.0 + lw / 2.0;
+        let (sn, cs) = deg.to_radians().sin_cos();
+        let (x, y) = (cx - d * cs, cy - d * sn);
+        assert_eq!(fan_hit(&fonts, &names, slots, FAN_BEND, 0.0, x, y), Some(StackPart::Item(i)));
+    }
 }

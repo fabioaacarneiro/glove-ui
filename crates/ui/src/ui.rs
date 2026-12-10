@@ -80,11 +80,21 @@ pub struct Column<'a> {
     pub width: f32,
     pub right: bool,
     pub sortable: bool,
+    /// Largura mínima em pontos ao arrastar as divisórias do cabeçalho.
+    pub min: f32,
 }
+
+/// Largura mínima padrão de uma coluna ao arrastar (pontos).
+pub const COLUMN_MIN_W: f32 = 48.0;
 
 impl<'a> Column<'a> {
     pub fn new(title: &'a str, width: f32) -> Self {
-        Self { title, width, right: false, sortable: true }
+        Self { title, width, right: false, sortable: true, min: COLUMN_MIN_W }
+    }
+    /// Largura mínima em pontos (arrastando as divisórias).
+    pub fn min_w(mut self, w: f32) -> Self {
+        self.min = w;
+        self
     }
     /// Alinhada à direita (números).
     pub fn right(mut self) -> Self {
@@ -140,8 +150,32 @@ pub struct TableRow {
 pub struct TableState {
     pub scroll: f32,
     pub sort: Option<(usize, bool)>,
+    /// Larguras escolhidas arrastando as divisórias (frações que somam 1). Vazio, ou com
+    /// outro número de colunas, valem as larguras das `Column`. O app guarda e devolve.
+    pub widths: Vec<f32>,
     view_h: f32,
     row_h: f32,
+    /// Arraste de uma divisória: qual (entre a coluna j-1 e a j), onde começou e as
+    /// frações de antes.
+    drag: Option<(usize, f32, Vec<f32>)>,
+}
+
+/// As frações depois de arrastar a divisória `j` (entre as colunas j-1 e j) por `dx`
+/// pontos numa tabela de `total` pontos: só as duas vizinhas mudam, nenhuma fica abaixo
+/// do seu mínimo (`mins`, em pontos) e a soma continua 1.
+pub fn drag_column_widths(start: &[f32], mins: &[f32], j: usize, dx: f32, total: f32) -> Vec<f32> {
+    let mut w = start.to_vec();
+    if j == 0 || j >= w.len() || total <= 0.0 {
+        return w;
+    }
+    let (a, b) = (w[j - 1] * total, w[j] * total);
+    let (ma, mb) = (mins.get(j - 1).copied().unwrap_or(0.0), mins.get(j).copied().unwrap_or(0.0));
+    let lo = (ma - a).min(0.0);
+    let hi = (b - mb).max(0.0);
+    let d = dx.clamp(lo, hi);
+    w[j - 1] = (a + d) / total;
+    w[j] = (b - d) / total;
+    w
 }
 
 impl TableState {
@@ -189,6 +223,8 @@ pub struct TableResponse {
     pub toggled: Option<usize>,
     /// A ordenação mudou (o app reordena as linhas).
     pub sorted: bool,
+    /// Terminou o arraste de uma divisória: `state.widths` tem as larguras novas (guardar).
+    pub resized: bool,
 }
 
 /// Triângulo de abrir/fechar (▸ fechado, ▾ aberto), centrado em (cx, cy).
@@ -3596,10 +3632,16 @@ impl<'a> Ui<'a> {
         let body = self.scroll_area(Rect::new(area.x, area.y + hh, area.w, area.h - hh), &mut state.scroll, content, rh);
         state.view_h = body.h;
         state.row_h = rh;
-        let total_w: f32 = cols.iter().map(|c| c.width).sum::<f32>().max(1.0);
-        let xs: Vec<f32> = cols.iter().scan(0.0, |acc, c| {
+        let fracs: Vec<f32> = if state.widths.len() == cols.len() && state.widths.iter().all(|w| *w > 0.0) {
+            let t: f32 = state.widths.iter().sum::<f32>().max(1e-6);
+            state.widths.iter().map(|w| w / t).collect()
+        } else {
+            let t: f32 = cols.iter().map(|c| c.width).sum::<f32>().max(1e-6);
+            cols.iter().map(|c| c.width / t).collect()
+        };
+        let xs: Vec<f32> = fracs.iter().scan(0.0, |acc, f| {
             let x = *acc;
-            *acc += c.width / total_w * body.w;
+            *acc += f * body.w;
             Some(x.round())
         }).collect();
         let col_end = |j: usize| xs.get(j + 1).copied().unwrap_or(body.w);
@@ -3617,6 +3659,32 @@ impl<'a> Ui<'a> {
                 });
                 resp.sorted = true;
                 state.scroll = 0.0;
+            }
+        }
+
+        // Divisórias do cabeçalho: arrastadas, mudam a largura das duas colunas vizinhas
+        // (registradas depois dos títulos, ganham o clique e não ordenam).
+        let mins: Vec<f32> = cols.iter().map(|c| c.min).collect();
+        for j in 1..cols.len() {
+            let x = area.x + xs[j];
+            let r = self.hit(Rect::new(x - 4.0, area.y, 8.0, hh));
+            if r.hover || r.down {
+                self.set_cursor(Cursor::ColResize);
+            }
+            if r.pressed {
+                state.drag = Some((j, self.pos().0, fracs.clone()));
+            }
+            if r.down {
+                if let Some((dj, x0, start)) = state.drag.clone().filter(|d| d.0 == j) {
+                    let w = drag_column_widths(&start, &mins, dj, self.pos().0 - x0, body.w);
+                    if w != state.widths {
+                        state.widths = w;
+                        self.redraw = true;
+                    }
+                }
+            } else if state.drag.as_ref().is_some_and(|d| d.0 == j) {
+                state.drag = None;
+                resp.resized = true;
             }
         }
 
@@ -4330,5 +4398,41 @@ mod menu_socket_tests {
         // A whole path in WAYLAND_DISPLAY: the name of the socket counts.
         assert_eq!(menu_socket_beside(run, OsStr::new("/run/user/1000/wayland-2")), Some(PathBuf::from("/run/user/1000/glove-menus-wayland-2")));
         assert_eq!(menu_socket_beside(run, OsStr::new("")), None);
+    }
+}
+
+#[cfg(test)]
+mod column_drag_tests {
+    use super::drag_column_widths;
+
+    fn sum(w: &[f32]) -> f32 {
+        w.iter().sum()
+    }
+
+    #[test]
+    fn moves_only_the_two_neighbours() {
+        let w = drag_column_widths(&[0.45, 0.25, 0.12, 0.18], &[120.0, 48.0, 48.0, 48.0], 1, 50.0, 1000.0);
+        assert!((w[0] - 0.50).abs() < 1e-5 && (w[1] - 0.20).abs() < 1e-5);
+        assert_eq!((w[2], w[3]), (0.12, 0.18));
+        assert!((sum(&w) - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn respects_the_minimums() {
+        let mins = [120.0, 48.0, 48.0, 48.0];
+        // Encolher o nome além de 120 pontos para em 120.
+        let w = drag_column_widths(&[0.45, 0.25, 0.12, 0.18], &mins, 1, -900.0, 1000.0);
+        assert!((w[0] * 1000.0 - 120.0).abs() < 1e-3);
+        // Crescer até a vizinha ficar com 48.
+        let w = drag_column_widths(&[0.45, 0.25, 0.12, 0.18], &mins, 2, 900.0, 1000.0);
+        assert!((w[2] * 1000.0 - 48.0).abs() < 1e-3);
+        assert!((sum(&w) - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn bad_divider_changes_nothing() {
+        let s = [0.5, 0.5];
+        assert_eq!(drag_column_widths(&s, &[48.0, 48.0], 0, 10.0, 500.0), s.to_vec());
+        assert_eq!(drag_column_widths(&s, &[48.0, 48.0], 2, 10.0, 500.0), s.to_vec());
     }
 }

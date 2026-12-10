@@ -920,3 +920,15 @@ msgstr "{} More in Files"
 
 msgid "Formato:"
 msgstr "Format:"
+
+msgid "Pasta sem título"
+msgstr "untitled folder"
+
+msgid "Pasta sem título {}"
+msgstr "untitled folder {}"
+
+msgid "Já existe um item chamado “{}”."
+msgstr "An item named “{}” already exists."
+
+msgid "Escreva um nome para a pasta."
+msgstr "Type a name for the folder."

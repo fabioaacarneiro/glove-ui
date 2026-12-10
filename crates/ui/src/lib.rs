@@ -12,6 +12,7 @@ pub mod image;
 pub mod links;
 pub mod menu;
 pub mod print;
+pub mod transition;
 mod panels;
 #[cfg_attr(feature = "gtk", allow(dead_code))]
 #[doc(hidden)]
@@ -43,6 +44,7 @@ pub use gtk_platform::{redraw_soon, run, NativeHost};
 #[cfg(feature = "gtk")]
 pub use gtk4 as gtk;
 pub use menu::{Menu, MenuItem};
+pub use transition::Transition;
 pub use filebrowser::{Choice, FileBrowser};
 pub use ui::{disclosure_triangle, AlertKind, Column, Rect, TableResponse, TableRow, TableState, TableStyle, Ticks, Ui, SCROLLBAR_W, SEARCH_H, SEGMENT_H, SEGMENT_W, TABLE_HEADER_H, TabAction, TAB_STRIP_H};
 pub use glove_paint::icons::Glyph;
