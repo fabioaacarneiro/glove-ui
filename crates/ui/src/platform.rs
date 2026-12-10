@@ -355,6 +355,9 @@ const RESIZE_BAND: f32 = 5.0;
 /// Near a corner (this far along the edge, in points), the band resizes in both directions.
 const RESIZE_CORNER: f32 = 16.0;
 
+/// The longest wait that counts as an animation's next frame ([`Ui::wake_after`]).
+const ANIM_FRAME: Duration = Duration::from_millis(17);
+
 /// Does the window have the resize band? Only a window that draws its own frame, can change
 /// its size and is neither maximized nor in fullscreen.
 fn resize_band_on(fixed: bool, csd: bool, maximized: bool, fullscreen: bool) -> bool {
@@ -2176,7 +2179,16 @@ impl<A: App> Runner<A> {
                 self.others.push(win);
             }
         }
-        if let Some(d) = self.w.mem.wake_after.take() {
+        if let Some(mut d) = self.w.mem.wake_after.take() {
+            // An animation (a frame every ~16ms) follows the screen: it draws when the
+            // compositor answers this frame (paced by the display), not on a timer of its
+            // own. A 16ms timer plus the time to draw drifts against the screen's 60Hz and
+            // every few frames one is skipped, which shows as stutter. The timer stays, a
+            // frame later, for a window whose answer does not come (hidden, nothing changed).
+            if d <= ANIM_FRAME && self.w.size_anim.is_none() {
+                self.w.anim_dirty = true;
+                d = ANIM_FRAME * 2;
+            }
             let at = std::time::Instant::now() + d;
             if self.w.wake_pending.is_none_or(|p| p <= std::time::Instant::now() || at + Duration::from_millis(2) < p) {
                 self.w.wake_pending = Some(at);

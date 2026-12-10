@@ -4197,14 +4197,8 @@ impl<'a> Ui<'a> {
     /// As ranhuras do puxador, com o canto inferior direito em `(x, y)`.
     pub(crate) fn grip_marks(&mut self, x: f32, y: f32) {
         let (cx, cy) = (x.floor(), y.floor());
-        // No moderno, duas linhas finas e claras (como nas janelas de hoje), sem as cavas.
+        // Modern windows show no marks: the corner (and every edge) still resizes.
         if glove_paint::theme::modern() {
-            let cor = if glove_paint::theme::dark() { rgba(255, 255, 255, 90) } else { rgba(0, 0, 0, 80) };
-            for len in [8.0f32, 4.0] {
-                for t in 0..(len as i32) {
-                    self.c.fill_cell(cx - len + t as f32, cy - t as f32, 1.0, 1.0, cor);
-                }
-            }
             return;
         }
         for len in [13.0f32, 10.0, 7.0, 4.0] {
