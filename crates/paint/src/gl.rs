@@ -156,8 +156,13 @@ struct Atlas {
 /// The painter: the GL functions and what it keeps on the GPU (program, atlas of letters,
 /// page of pictures). Its GL objects belong to the context that was current at the first
 /// `draw`.
-/// The most pictures kept as textures (the items of a Files view in motion fit).
-const MAX_CACHED: usize = 160;
+/// How many bytes of pictures are kept as textures: every item of a big Files view in
+/// motion fits (icon and name each), so none is sent again in the middle of a transition.
+/// A count limit (it was 160) let a folder with many items evict and upload its pictures
+/// on every frame.
+const CACHE_BYTES: usize = 160 << 20;
+/// Frames after which a picture not drawn again is dropped from the GPU.
+const STALE_FRAMES: u64 = 600;
 
 pub struct Painter {
     _lib: Library,
@@ -185,7 +190,9 @@ pub struct Painter {
     divisor: Option<unsafe extern "C" fn(u32, u32)>,
     /// The pictures that do not change (`GCmd::Cached`, `GCmd::Sprite`), kept as textures: id → (texture,
     /// last use).
-    cached: HashMap<u64, (u32, u64)>,
+    cached: HashMap<u64, (u32, u64, usize)>,
+    /// The bytes of the textures in `cached`.
+    cached_bytes: usize,
     tick: u64,
     /// `glGetProgramBinary` and `glProgramBinary`: the program kept compiled on disk.
     binary: Option<(GetBinary, LoadBinary)>,
@@ -220,7 +227,7 @@ impl Painter {
             let load_binary = lib.get::<*const c_void>(b"glProgramBinary\0").ok().map(|s| *s).filter(|p| !p.is_null());
             let binary = get_binary.zip(load_binary).map(|(g, l)| (std::mem::transmute::<*const c_void, GetBinary>(g), std::mem::transmute::<*const c_void, LoadBinary>(l)));
             let gl = Gles::load(&lib, extra)?;
-            Some(Self { _lib: lib, gl, bind_sampler, divisor, binary, prog: None, u_flip: -1, atlas: None, image_tex: 0, max_tex: 2048, verts: Vec::new(), page: Vec::new(), page_w: 0, page_h: 0, shelf: (0, 0, 0), reject_software: false, cached: HashMap::new(), tick: 0 })
+            Some(Self { _lib: lib, gl, bind_sampler, divisor, binary, prog: None, u_flip: -1, atlas: None, image_tex: 0, max_tex: 2048, verts: Vec::new(), page: Vec::new(), page_w: 0, page_h: 0, shelf: (0, 0, 0), reject_software: false, cached: HashMap::new(), cached_bytes: 0, tick: 0 })
         }
     }
 
@@ -449,7 +456,6 @@ impl Painter {
     /// The texture of a picture that does not change (sent the first time; the oldest ones
     /// go when there are many).
     unsafe fn cached_tex(&mut self, id: u64, w: i32, h: i32, data: &[u8], smooth: bool) -> u32 {
-        self.tick += 1;
         let tick = self.tick;
         if let Some(e) = self.cached.get_mut(&id) {
             e.1 = tick;
@@ -457,12 +463,14 @@ impl Painter {
         }
         unsafe {
             let gl = &self.gl;
-            if self.cached.len() >= MAX_CACHED {
-                if let Some((&old, &(t, _))) = self.cached.iter().min_by_key(|(_, (_, used))| *used) {
-                    (gl.glDeleteTextures)(1, &t);
-                    self.cached.remove(&old);
-                }
+            let bytes = (w.max(0) as usize) * (h.max(0) as usize) * 4;
+            while self.cached_bytes + bytes > CACHE_BYTES && !self.cached.is_empty() {
+                let Some((&old, &(t, _, b))) = self.cached.iter().min_by_key(|(_, (_, used, _))| *used) else { break };
+                (gl.glDeleteTextures)(1, &t);
+                self.cached.remove(&old);
+                self.cached_bytes -= b;
             }
+            self.cached_bytes += bytes;
             let mut t = 0;
             (gl.glGenTextures)(1, &mut t);
             (gl.glActiveTexture)(GL_TEXTURE0 + 1);
@@ -473,7 +481,7 @@ impl Painter {
             }
             (gl.glTexImage2D)(GL_TEXTURE_2D, 0, GL_RGBA as i32, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, data.as_ptr() as *const c_void);
             (gl.glActiveTexture)(GL_TEXTURE0);
-            self.cached.insert(id, (t, tick));
+            self.cached.insert(id, (t, tick, bytes));
             t
         }
     }
@@ -536,6 +544,23 @@ impl Painter {
             }
             if !self.setup() {
                 return false;
+            }
+            // `tick` counts the frames; a picture not drawn for a while (a finished
+            // transition) gives its texture back.
+            self.tick += 1;
+            if self.tick % 60 == 0 {
+                let now = self.tick;
+                let gl = &self.gl;
+                let mut freed = 0;
+                self.cached.retain(|_, &mut (t, used, b)| {
+                    let keep = now - used < STALE_FRAMES;
+                    if !keep {
+                        (gl.glDeleteTextures)(1, &t);
+                        freed += b;
+                    }
+                    keep
+                });
+                self.cached_bytes -= freed;
             }
             let Some((prog, u_size, _, _, ibo)) = self.prog else { return false };
             let gl = &self.gl;
