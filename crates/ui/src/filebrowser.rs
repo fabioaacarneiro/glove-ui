@@ -675,7 +675,11 @@ impl Ui<'_> {
             let (mx, my) = self.pointer();
             // O canto da janela (logo ao lado, com a folha no máximo) é do puxador da janela.
             let window_corner = mx >= w - 15.0 && my >= h - 15.0;
-            if self.hit(corner).pressed && !window_corner {
+            let hit = self.hit(corner);
+            if (hit.hover && !window_corner) || fb.grip.is_some() {
+                self.set_cursor(crate::ui::Cursor::ResizeNwse);
+            }
+            if hit.pressed && !window_corner {
                 fb.grip = Some((mx, my, sw, sh));
             }
         }

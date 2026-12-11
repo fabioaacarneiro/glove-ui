@@ -544,6 +544,45 @@ pub enum Cursor {
     ColResize,
     /// Drags a divider up and down (a list over a view).
     RowResize,
+    /// Resizes sideways, up and down, or by a corner (⤡ top left / bottom right, ⤢ the
+    /// others): edges and handles of something that changes size.
+    ResizeEw,
+    ResizeNs,
+    ResizeNwse,
+    ResizeNesw,
+    /// Something that can be grabbed and moved, and while it is held.
+    Grab,
+    Grabbing,
+    Move,
+    Crosshair,
+    NotAllowed,
+    Copy,
+    /// Working, but it can still be used.
+    Progress,
+}
+
+impl Cursor {
+    /// The name of the cursor-shape protocol and the CSS (`col-resize`…).
+    pub fn css_name(self) -> &'static str {
+        match self {
+            Cursor::Arrow => "default",
+            Cursor::Hand => "pointer",
+            Cursor::Text => "text",
+            Cursor::ColResize => "col-resize",
+            Cursor::RowResize => "row-resize",
+            Cursor::ResizeEw => "ew-resize",
+            Cursor::ResizeNs => "ns-resize",
+            Cursor::ResizeNwse => "nwse-resize",
+            Cursor::ResizeNesw => "nesw-resize",
+            Cursor::Grab => "grab",
+            Cursor::Grabbing => "grabbing",
+            Cursor::Move => "move",
+            Cursor::Crosshair => "crosshair",
+            Cursor::NotAllowed => "not-allowed",
+            Cursor::Copy => "copy",
+            Cursor::Progress => "progress",
+        }
+    }
 }
 
 /// The screen the window is on, as the compositor announces it (`wl_output`): for the app to
@@ -829,6 +868,8 @@ pub struct Ui<'a> {
     pub close: bool,
     /// Áreas que reagiram ao mouse neste quadro e se a posição foi lida direto.
     hover_log: std::cell::RefCell<Vec<Rect>>,
+    /// The scrolling of this frame was taken (Ctrl with the wheel zooms): nothing scrolls.
+    scroll_taken: bool,
     ptr_used: std::cell::Cell<bool>,
 }
 
@@ -871,7 +912,7 @@ impl<'a> Ui<'a> {
         mem.file_want = None;
         mem.layer_out.clear();
         mem.mouse_cursor = Cursor::Arrow;
-        let mut ui = Self { c, theme, fonts, doc_fonts, resizable, input, mem, stack: Vec::new(), seed: 0, counter: 0, captured, disabled: false, sheet_blocked: false, clip_blocked: false, reserved: false, dimmed: false, redraw: false, close: false, hover_log: Default::default(), ptr_used: Default::default() };
+        let mut ui = Self { c, theme, fonts, doc_fonts, resizable, input, mem, stack: Vec::new(), seed: 0, counter: 0, captured, disabled: false, sheet_blocked: false, clip_blocked: false, reserved: false, dimmed: false, redraw: false, close: false, hover_log: Default::default(), scroll_taken: false, ptr_used: Default::default() };
         ui.stack.push(Layout { horizontal: false, x0: 0.0, y0: 0.0, cx: 0.0, cy: 0.0, width: w, used_w: 0.0, used_h: 0.0, spacing: 8.0 });
         let _ = h;
         ui
@@ -1518,7 +1559,18 @@ impl<'a> Ui<'a> {
 
     /// Rolagem do mouse sobre `r` neste quadro (positivo = para baixo).
     pub fn scroll_in(&self, r: Rect) -> f32 {
-        if self.hovered(r) { self.input.scroll } else { 0.0 }
+        if self.hovered(r) && !self.scroll_taken { self.input.scroll } else { 0.0 }
+    }
+
+    /// Ctrl with the wheel (or two fingers) over `r`: (the scrolling in points, the wheel
+    /// steps; positive = down), taken from this frame so nothing below scrolls with it
+    /// (zoom). `None` without Ctrl or without scrolling.
+    pub fn take_ctrl_scroll_in(&mut self, r: Rect) -> Option<(f32, f32)> {
+        if self.scroll_taken || !self.input.mods.ctrl || self.input.scroll == 0.0 || !self.hovered(r) {
+            return None;
+        }
+        self.scroll_taken = true;
+        Some((self.input.scroll, self.input.wheel_steps.0))
     }
 
     pub fn pointer(&self) -> (f32, f32) {
@@ -3348,7 +3400,7 @@ impl<'a> Ui<'a> {
 
     pub fn scroll_area(&mut self, area: Rect, offset: &mut f32, content: f32, line: f32) -> Rect {
         let id = self.next_id();
-        if self.hovered(area) && self.input.scroll != 0.0 {
+        if self.hovered(area) && self.input.scroll != 0.0 && !self.scroll_taken {
             *offset += self.input.scroll;
         }
         // A barra para acima do puxador de redimensionar.
@@ -4058,7 +4110,7 @@ impl<'a> Ui<'a> {
                 buf.set_cursor(p, true);
             }
         }
-        if self.hovered(r) && self.input.scroll != 0.0 {
+        if self.hovered(r) && self.input.scroll != 0.0 && !self.scroll_taken {
             buf.scroll_y = (buf.scroll_y + self.input.scroll).clamp(0.0, max_scroll);
         }
 
@@ -4248,8 +4300,11 @@ impl<'a> Ui<'a> {
         self.grip_marks(w - 2.0, h - 2.0);
         // Vale também com uma folha aberta (controles desligados): a janela Abrir/Salvar
         // é uma folha que ocupa a janela toda, e a folha de um app cresce com a janela dele.
-        if !self.captured && !self.reserved && self.input.pressed && r.contains(self.input.pos) {
-            self.mem.resize_req = true;
+        if !self.captured && !self.reserved && r.contains(self.input.pos) {
+            self.set_cursor(Cursor::ResizeNwse);
+            if self.input.pressed {
+                self.mem.resize_req = true;
+            }
         }
     }
 

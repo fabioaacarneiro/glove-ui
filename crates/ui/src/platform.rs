@@ -2143,13 +2143,27 @@ impl<A: App> Runner<A> {
         use smithay_client_toolkit::seat::pointer::CursorIcon;
         let icon = match self.w.edge_hover {
             Some(e) => edge_cursor(e),
-            None => match self.w.mem.mouse_cursor {
-                crate::ui::Cursor::Arrow => CursorIcon::Default,
-                crate::ui::Cursor::Hand => CursorIcon::Pointer,
-                crate::ui::Cursor::Text => CursorIcon::Text,
-                crate::ui::Cursor::ColResize => CursorIcon::ColResize,
-                crate::ui::Cursor::RowResize => CursorIcon::RowResize,
-            },
+            None => {
+                use crate::ui::Cursor as C;
+                match self.w.mem.mouse_cursor {
+                    C::Arrow => CursorIcon::Default,
+                    C::Hand => CursorIcon::Pointer,
+                    C::Text => CursorIcon::Text,
+                    C::ColResize => CursorIcon::ColResize,
+                    C::RowResize => CursorIcon::RowResize,
+                    C::ResizeEw => CursorIcon::EwResize,
+                    C::ResizeNs => CursorIcon::NsResize,
+                    C::ResizeNwse => CursorIcon::NwseResize,
+                    C::ResizeNesw => CursorIcon::NeswResize,
+                    C::Grab => CursorIcon::Grab,
+                    C::Grabbing => CursorIcon::Grabbing,
+                    C::Move => CursorIcon::Move,
+                    C::Crosshair => CursorIcon::Crosshair,
+                    C::NotAllowed => CursorIcon::NotAllowed,
+                    C::Copy => CursorIcon::Copy,
+                    C::Progress => CursorIcon::Progress,
+                }
+            }
         };
         if self.cursor_on == Some(icon) {
             return;

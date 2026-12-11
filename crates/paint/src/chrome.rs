@@ -3455,14 +3455,22 @@ fn fan_dx(s: f32, bend: f32) -> f32 {
 
 /// A inclinação máxima de um item do leque (graus).
 pub const FAN_TILT_MAX: f32 = 18.0;
-/// Espaço em cima do painel para as etiquetas inclinadas do alto.
-const FAN_TILT_PAD: f32 = 84.0;
+/// Espaço em cima do painel para os nomes do alto, quase em pé.
+const FAN_TILT_PAD: f32 = 230.0;
 
 /// A inclinação (graus, no sentido do relógio) do item na posição `s`: acompanha a
 /// tangente da curva, como num leque (0 junto do Dock, mais no alto).
 pub fn fan_tilt(s: f32, bend: f32) -> f32 {
     let slope = 2.0 * bend * s.max(0.0) / FAN_STEP;
     (slope.atan().to_degrees() * 0.6).min(FAN_TILT_MAX)
+}
+
+/// A inclinação (graus, no sentido do relógio) do nome na posição `s` de `slots`: gira em
+/// volta do ícone como os raios de uma roleta, quase deitado junto do Dock e cada vez mais
+/// em pé para o alto (uns 69° no último), acelerando no fim. Sem curva, deitado.
+pub fn fan_label_tilt(s: f32, slots: usize, bend: f32) -> f32 {
+    let f = (s.max(0.0) / slots.max(1) as f32).min(1.0);
+    (35.0 * f + 34.0 * f.powi(6)) * (bend / FAN_BEND).clamp(0.0, 1.0)
 }
 
 /// O centro do ícone na posição `s` (o eixo em que o item gira).
@@ -3487,7 +3495,7 @@ pub fn fan_bend_for(slots: usize, room: f32) -> f32 {
 /// Quantos lugares o leque tem para `total` itens com `room` pontos de altura acima do
 /// Dock.
 pub fn fan_slots(total: usize, room: f32) -> usize {
-    let cabem = ((room - 20.0) / FAN_STEP).floor() as isize - 1;
+    let cabem = ((room - 20.0 - FAN_TILT_PAD) / FAN_STEP).floor() as isize - 1;
     total.min(FAN_MAX).min(cabem.max(1) as usize)
 }
 
@@ -3517,9 +3525,12 @@ pub fn fan_hit(fonts: &Fonts, names: &[String], slots: usize, bend: f32, off: f3
     let dentro = |s: f32, lw: f32| {
         let (ix, iy) = fan_pos(slots, bend, s);
         let (cx, cy) = fan_pivot(slots, bend, s);
-        let (x, y) = unrotate(x, y, cx, cy, fan_tilt(s, bend));
-        let (x0, x1) = (ix - 6.0 - lw, ix + FAN_ICON);
-        x >= x0 && x < x1 && y >= iy - 3.0 && y < iy + FAN_ICON + 3.0
+        // O ícone, na inclinação dele; o nome, na dele (mais em pé).
+        let (ux, uy) = unrotate(x, y, cx, cy, fan_tilt(s, bend));
+        let no_icone = ux >= ix - 3.0 && ux < ix + FAN_ICON && uy >= iy - 3.0 && uy < iy + FAN_ICON + 3.0;
+        let (lx, ly) = unrotate(x, y, cx, cy, fan_label_tilt(s, slots, bend));
+        let no_nome = lx >= ix - 6.0 - lw && lx < ix && ly >= cy - 13.0 && ly < cy + 13.0;
+        no_icone || no_nome
     };
     // "Mais no Arquivos", no alto.
     let topo = tr!("Abrir no Arquivos");
@@ -3557,21 +3568,27 @@ pub fn stack_fan(fonts: &Fonts, items: &[StackEntry], slots: usize, bend: f32, o
             Some(x) => x,
             None => return,
         };
+        let mut nome = match Canvas::new(w + 2.0 * m, FAN_ICON + 12.0, c.scale) {
+            Some(x) => x,
+            None => return,
+        };
         let y0 = iy - 6.0;
         let (lx, ly) = (m + ix - 6.0 - lw, 6.0 + (FAN_ICON - 20.0) / 2.0);
         // A etiqueta: escura e translúcida (azul sob o mouse), com uma sombra leve.
-        it.fill(rrect(lx, ly + 1.0, lw, 20.0, 10.0), &solid(rgba(0, 0, 0, 50)));
-        it.fill(rrect(lx, ly, lw, 20.0, 10.0), &solid(if on { rgba(38, 112, 232, 240) } else { rgba(32, 32, 34, 205) }));
-        fonts.draw(&mut it, &t_lbl, lx + 9.0, ly + 14.5, 12.0, false, Color::WHITE);
+        nome.fill(rrect(lx, ly + 1.0, lw, 20.0, 10.0), &solid(rgba(0, 0, 0, 50)));
+        nome.fill(rrect(lx, ly, lw, 20.0, 10.0), &solid(if on { rgba(38, 112, 232, 240) } else { rgba(32, 32, 34, 205) }));
+        fonts.draw(&mut nome, &t_lbl, lx + 9.0, ly + 14.5, 12.0, false, Color::WHITE);
         icon(&mut it, m + ix, 6.0);
         let k = c.scale;
-        // Inclinado em volta do centro do ícone, seguindo a curva (o leque).
-        let deg = fan_tilt(s, bend);
+        // Cada parte gira em volta do centro do ícone: o ícone pouco, seguindo a curva; o
+        // nome como o raio de uma roleta.
         let (px, py) = fan_pivot(slots, bend, s);
-        let quality = if deg.abs() > 0.05 { tiny_skia::FilterQuality::Bilinear } else { tiny_skia::FilterQuality::Nearest };
-        let paint = tiny_skia::PixmapPaint { opacity: a, quality, ..Default::default() };
-        let tf = tiny_skia::Transform::from_translate(0.0, ((m + y0) * k).round()).post_concat(tiny_skia::Transform::from_rotate_at(deg, (m + px) * k, (m + py) * k));
-        c.draw_pixmap_t(it.pm.as_ref(), &paint, tf);
+        for (pic, deg) in [(&nome, fan_label_tilt(s, slots, bend)), (&it, fan_tilt(s, bend))] {
+            let quality = if deg.abs() > 0.05 { tiny_skia::FilterQuality::Bilinear } else { tiny_skia::FilterQuality::Nearest };
+            let paint = tiny_skia::PixmapPaint { opacity: a, quality, ..Default::default() };
+            let tf = tiny_skia::Transform::from_translate(0.0, ((m + y0) * k).round()).post_concat(tiny_skia::Transform::from_rotate_at(deg, (m + px) * k, (m + py) * k));
+            c.draw_pixmap_t(pic.pm.as_ref(), &paint, tf);
+        }
     };
     let first = off.floor().max(0.0) as usize;
     for i in first..items.len().min(first + slots + 1) {
@@ -3629,6 +3646,19 @@ mod fan_tilt_tests {
     }
 
     #[test]
+    fn labels_turn_like_a_roulette() {
+        let n = 12;
+        assert!(fan_label_tilt(0.0, n, FAN_BEND).abs() < 0.5);
+        let mid = fan_label_tilt(6.0, n, FAN_BEND);
+        assert!((15.0..=24.0).contains(&mid), "meio: {mid}°");
+        let top = fan_label_tilt(12.0, n, FAN_BEND);
+        assert!((64.0..=72.0).contains(&top), "topo: {top}°");
+        // Cada um mais em pé que o de baixo, e mais depressa no alto.
+        let d = |a: f32, b: f32| fan_label_tilt(b, n, FAN_BEND) - fan_label_tilt(a, n, FAN_BEND);
+        assert!(d(10.0, 11.0) > d(1.0, 2.0));
+    }
+
+    #[test]
     fn unrotate_undoes_the_rotation() {
         let (cx, cy, deg) = (100.0f32, 50.0f32, 15.0f32);
         // Um ponto 80 à esquerda do centro, girado 15° no sentido do relógio (y para baixo).
@@ -3646,7 +3676,7 @@ mod fan_tilt_tests {
         let s = (slots - 1) as f32;
         let i = slots - 1;
         let (cx, cy) = fan_pivot(slots, FAN_BEND, s);
-        let deg = fan_tilt(s, FAN_BEND);
+        let deg = fan_label_tilt(s, slots, FAN_BEND);
         // O meio da etiqueta, antes de girar: à esquerda do ícone, na altura do centro.
         let (_, lw) = fan_label(&fonts, &names[i]);
         let d = FAN_ICON / 2.0 + 6.0 + lw / 2.0;

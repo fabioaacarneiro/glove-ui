@@ -5,6 +5,7 @@
 //! pré-multiplicados, prontos para virar textura no compositor.
 
 pub mod chrome;
+pub mod cursors;
 pub mod draw;
 pub mod font;
 pub mod gl;

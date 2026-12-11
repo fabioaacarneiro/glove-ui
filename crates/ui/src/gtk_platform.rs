@@ -1122,13 +1122,7 @@ impl<A: App> State<A> {
         // O cursor pedido.
         let want = w.mem.mouse_cursor;
         if w.cursor_on != Some(want) {
-            w.pintura.set_cursor_from_name(Some(match want {
-                crate::ui::Cursor::Arrow => "default",
-                crate::ui::Cursor::Hand => "pointer",
-                crate::ui::Cursor::Text => "text",
-                crate::ui::Cursor::ColResize => "col-resize",
-                crate::ui::Cursor::RowResize => "row-resize",
-            }));
+            w.pintura.set_cursor_from_name(Some(want.css_name()));
             w.cursor_on = Some(want);
         }
         let fds = std::mem::take(&mut w.mem.watch_req);
