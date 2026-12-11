@@ -2565,6 +2565,37 @@ pub const STARTUP_H: f32 = 190.0;
 pub const STARTUP_SHADOW: f32 = 24.0;
 
 /// Painel "Iniciando sessão": logo, nome, o passo atual e a barra de progresso.
+/// Where the fill of a startup progress bar goes, in its picture: the band it covers
+/// (x, y, width, height) and the least it shows (the round end). The splash moves it on the
+/// GPU: the panel drawn once with the bar empty, and the full bar cut to the progress.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StartupBar {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub min: f32,
+}
+
+impl StartupBar {
+    /// Where the fill ends for the progress `p` (0 to 1).
+    pub fn end(&self, p: f32) -> f32 {
+        self.x + (self.w * p.clamp(0.0, 1.0)).max(self.min)
+    }
+}
+
+/// The bar of `startup_panel` (as `progress_bar` draws it: the Modern fill starts on the
+/// track's edge and is at least as long as it is high; the classic one inside the frame).
+pub fn startup_bar() -> StartupBar {
+    let (m, w) = (STARTUP_SHADOW, STARTUP_W);
+    let (x, y, bw, h) = (m + 40.0, m + 148.0, w - 80.0, 12.0);
+    if crate::theme::modern() {
+        StartupBar { x, y, w: bw, h, min: h.min(6.0) }
+    } else {
+        StartupBar { x: x + 1.0, y, w: bw - 2.0, h, min: 0.0 }
+    }
+}
+
 pub fn startup_panel(fonts: &Fonts, theme: &Theme, status: &str, progress: f32, scale: f32) -> Option<Canvas> {
     let (w, h, m) = (STARTUP_W, STARTUP_H, STARTUP_SHADOW);
     let mut c = Canvas::new(w + 2.0 * m, h + 2.0 * m, scale)?;

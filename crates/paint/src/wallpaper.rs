@@ -3,7 +3,181 @@
 use crate::draw::*;
 use crate::theme::Theme;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex};
 use tiny_skia::PathBuilder;
+
+/// The pictures of the wallpapers already opened (the desk, each monitor, the lock screen and
+/// the blurred background of the Launchpad share them: a photo is decoded once).
+struct Decoded {
+    /// (file, its date and size, the picture), the newest last.
+    done: Vec<(PathBuf, (std::time::SystemTime, u64), Arc<tiny_skia::Pixmap>)>,
+    /// Files being opened by `prefetch` right now.
+    busy: Vec<PathBuf>,
+    /// Pictures already put on a screen by `prefetch` (see `Placement`), the newest last.
+    placed: Vec<(PlaceKey, Arc<tiny_skia::Pixmap>)>,
+}
+
+/// A wallpaper to have ready on a screen: the style, the screen's size in points, its
+/// scale and how the picture covers it.
+#[derive(Clone, Debug)]
+pub struct Placement {
+    pub style: String,
+    pub w: f32,
+    pub h: f32,
+    pub scale: f32,
+    pub fit: Fit,
+    pub span: Option<Span>,
+}
+
+/// (file, date and size, screen size and scale, fit, panorama piece, background color).
+type PlaceKey = (PathBuf, (std::time::SystemTime, u64), [u32; 3], Fit, Option<[u32; 4]>, [u8; 4]);
+
+fn place_key(file: &Path, st: (std::time::SystemTime, u64), w: f32, h: f32, scale: f32, fit: Fit, span: Option<Span>, bg: tiny_skia::Color) -> PlaceKey {
+    let c = bg.to_color_u8();
+    (file.to_path_buf(), st, [w.to_bits(), h.to_bits(), scale.to_bits()], fit, span.map(|s| [s.total_w.to_bits(), s.total_h.to_bits(), s.x.to_bits(), s.y.to_bits()]), [c.red(), c.green(), c.blue(), c.alpha()])
+}
+
+/// Pictures placed kept (one or two for each monitor).
+const PLACED_KEEP: usize = 6;
+
+/// Waits while `prefetch` is still working on this file.
+fn wait_idle(path: &Path) {
+    let Ok(mut d) = DECODED.lock() else { return };
+    while d.busy.iter().any(|b| b == path) {
+        match DECODED_CV.wait(d) {
+            Ok(g) => d = g,
+            Err(_) => return,
+        }
+    }
+}
+
+/// The picture `prefetch` already put on this screen, as a canvas of its own.
+fn placed(file: &Path, w: f32, h: f32, scale: f32, fit: Fit, span: Option<Span>, bg: tiny_skia::Color) -> Option<Canvas> {
+    wait_idle(file);
+    let key = place_key(file, stamp(file)?, w, h, scale, fit, span, bg);
+    let pm = DECODED.lock().ok()?.placed.iter().find(|e| e.0 == key).map(|e| e.1.clone())?;
+    let mut c = Canvas::new(w, h, scale)?;
+    if c.pm.width() != pm.width() || c.pm.height() != pm.height() {
+        return None;
+    }
+    c.pm = (*pm).clone();
+    Some(c)
+}
+
+static DECODED: Mutex<Decoded> = Mutex::new(Decoded { done: Vec::new(), busy: Vec::new(), placed: Vec::new() });
+static DECODED_CV: Condvar = Condvar::new();
+/// Pictures kept (the wallpaper and a couple of others: other monitors, the one before).
+const DECODED_KEEP: usize = 3;
+
+fn stamp(path: &Path) -> Option<(std::time::SystemTime, u64)> {
+    let m = std::fs::metadata(path).ok()?;
+    Some((m.modified().ok()?, m.len()))
+}
+
+/// The picture of a wallpaper file, decoded once and kept (see `prefetch`). While a
+/// `prefetch` opens the same file, this waits for it instead of opening it twice.
+pub fn decoded(path: &Path) -> Option<Arc<tiny_skia::Pixmap>> {
+    let st = stamp(path)?;
+    let mut d = DECODED.lock().ok()?;
+    while d.busy.iter().any(|b| b == path) {
+        d = DECODED_CV.wait(d).ok()?;
+    }
+    if let Some(k) = d.done.iter().position(|e| e.0 == path && e.1 == st) {
+        let e = d.done.remove(k);
+        let pm = e.2.clone();
+        d.done.push(e);
+        return Some(pm);
+    }
+    drop(d);
+    let pm = Arc::new(crate::image::decode(path).ok()?);
+    keep(path, st, pm.clone());
+    Some(pm)
+}
+
+fn keep(path: &Path, st: (std::time::SystemTime, u64), pm: Arc<tiny_skia::Pixmap>) {
+    let Ok(mut d) = DECODED.lock() else { return };
+    d.done.retain(|e| e.0 != path);
+    d.done.push((path.to_path_buf(), st, pm));
+    while d.done.len() > DECODED_KEEP {
+        d.done.remove(0);
+    }
+}
+
+/// The file of a wallpaper style that is a picture (None: drawn by code, or a video).
+fn picture_file(style: &str) -> Option<PathBuf> {
+    match style {
+        "aurora" | "plain" | "waves" | "" => None,
+        c if c.starts_with("color:") => None,
+        p if is_animated(p) => None,
+        p => Some(PathBuf::from(p)),
+    }
+}
+
+/// Opens the pictures of these wallpapers and puts each on its screen, on a thread of its
+/// own, ahead of time: the session start calls it, so that the splash keeps moving while a
+/// large photo is decoded and scaled, and the desk, each monitor and the Launchpad then find
+/// it ready (`render_part` takes the placed picture; `pending` says it is not ready yet).
+pub fn prefetch(theme: &Theme, jobs: &[Placement]) {
+    let bg = theme.wallpaper[0];
+    let mut files: Vec<(PathBuf, Vec<Placement>)> = Vec::new();
+    for j in jobs {
+        let Some(f) = picture_file(&j.style) else { continue };
+        match files.iter_mut().find(|e| e.0 == f) {
+            Some(e) => e.1.push(j.clone()),
+            None => files.push((f, vec![j.clone()])),
+        }
+    }
+    let Ok(mut d) = DECODED.lock() else { return };
+    files.retain(|f| !d.busy.contains(&f.0));
+    // Only what is not ready yet.
+    for (f, js) in &mut files {
+        let Some(st) = stamp(f) else { continue };
+        js.retain(|j| !d.placed.iter().any(|e| e.0 == place_key(f, st, j.w, j.h, j.scale, j.fit, j.span, bg)));
+    }
+    files.retain(|f| !f.1.is_empty());
+    if files.is_empty() {
+        return;
+    }
+    d.busy.extend(files.iter().map(|f| f.0.clone()));
+    drop(d);
+    std::thread::Builder::new()
+        .name("wallpaper".into())
+        .spawn(move || {
+            for (f, js) in files {
+                let st = stamp(&f);
+                let img = st.and_then(|st| {
+                    let cached = DECODED.lock().ok().and_then(|d| d.done.iter().find(|e| e.0 == f && e.1 == st).map(|e| e.2.clone()));
+                    cached.or_else(|| crate::image::decode(&f).ok().map(Arc::new)).map(|p| (st, p))
+                });
+                if let Some((st, img)) = img {
+                    keep(&f, st, img.clone());
+                    for j in js {
+                        if let Some(c) = place(&img, j.w, j.h, j.scale, j.fit, j.span, bg) {
+                            if let Ok(mut d) = DECODED.lock() {
+                                let key = place_key(&f, st, j.w, j.h, j.scale, j.fit, j.span, bg);
+                                d.placed.retain(|e| e.0 != key);
+                                d.placed.push((key, Arc::new(c.pm)));
+                                while d.placed.len() > PLACED_KEEP {
+                                    d.placed.remove(0);
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Ok(mut d) = DECODED.lock() {
+                    d.busy.retain(|b| b != &f);
+                }
+                DECODED_CV.notify_all();
+            }
+        })
+        .ok();
+}
+
+/// The picture of this wallpaper style is still being opened by `prefetch`.
+pub fn pending(style: &str) -> bool {
+    let Some(f) = picture_file(style) else { return false };
+    DECODED.lock().is_ok_and(|d| d.busy.contains(&f))
+}
 
 /// `w` e `h` são lógicos; o resultado tem a resolução física da escala.
 pub fn render(theme: &Theme, w: f32, h: f32, scale: f32) -> Option<Canvas> {
@@ -106,7 +280,10 @@ pub fn render_part(theme: &Theme, style: &str, w: f32, h: f32, scale: f32, fit: 
         c if c.starts_with("color:") => solid_color(c, w, h, scale).or_else(|| render(theme, w, h, scale)),
         path => {
             let file = if is_animated(path) { first_frame(path) } else { Some(PathBuf::from(path)) };
-            file.and_then(|f| crate::image::decode(&f).ok()).and_then(|img| place(&img, w, h, scale, fit, span, theme.wallpaper[0])).or_else(|| render(theme, w, h, scale))
+            if let Some(c) = file.as_ref().and_then(|f| placed(f, w, h, scale, fit, span, theme.wallpaper[0])) {
+                return Some(c);
+            }
+            file.and_then(|f| decoded(&f)).and_then(|img| place(&img, w, h, scale, fit, span, theme.wallpaper[0])).or_else(|| render(theme, w, h, scale))
         }
     }
 }

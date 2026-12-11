@@ -184,6 +184,13 @@ pub const STARTUP_MODERN_H: f32 = 200.0;
 
 /// The session starting in the Modern look: the round photo, the name and a thin bar of
 /// progress (0 to 1) under them, over the wallpaper.
+/// The bar of `startup_modern` (see `chrome::StartupBar`), with a point around it (the
+/// track's light edge is the same in both pictures).
+pub fn startup_modern_bar() -> crate::chrome::StartupBar {
+    let (bw, bh, by) = (170.0, 5.0, 96.0 + 76.0);
+    crate::chrome::StartupBar { x: STARTUP_MODERN_W / 2.0 - bw / 2.0, y: by - 1.0, w: bw, h: bh + 2.0, min: bh }
+}
+
 pub fn startup_modern(fonts: &Fonts, login: &str, name: &str, photo: Option<&Pixmap>, progress: f32, scale: f32) -> Option<Canvas> {
     let (w, h) = (STARTUP_MODERN_W, STARTUP_MODERN_H);
     let mut c = Canvas::new(w, h, scale)?;
@@ -205,6 +212,37 @@ pub fn startup_modern(fonts: &Fonts, login: &str, name: &str, photo: Option<&Pix
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Pixels that differ between two pictures of the same size, outside a rectangle (in
+    /// points, at scale `sc`).
+    fn differ_outside(a: &Canvas, b: &Canvas, r: crate::chrome::StartupBar, sc: f32) -> usize {
+        let w = a.pm.width() as usize;
+        let (x0, y0) = ((r.x * sc).floor() as usize, (r.y * sc).floor() as usize);
+        let (x1, y1) = (((r.x + r.w) * sc).ceil() as usize, ((r.y + r.h) * sc).ceil() as usize);
+        a.pm.data()
+            .chunks_exact(4)
+            .zip(b.pm.data().chunks_exact(4))
+            .enumerate()
+            .filter(|(i, (p, q))| {
+                let (x, y) = (i % w, i / w);
+                p != q && !(x >= x0 && x < x1 && y >= y0 && y < y1)
+            })
+            .count()
+    }
+
+    /// The bar the splash moves on the GPU covers all the fill does (see `StartupBar`):
+    /// empty and full, the pictures only differ inside it.
+    #[test]
+    fn startup_bar_covers_the_fill() {
+        let Some(fonts) = Fonts::load_system() else { return };
+        let theme = crate::theme::Theme::new(crate::theme::Variant::Claro);
+        for sc in [1.0, 1.25, 2.0] {
+            let (a, b) = (startup_modern(&fonts, "ana", "Ana", None, 0.0, sc).unwrap(), startup_modern(&fonts, "ana", "Ana", None, 1.0, sc).unwrap());
+            assert_eq!(differ_outside(&a, &b, startup_modern_bar(), sc), 0, "moderna {sc}");
+            let (a, b) = (crate::chrome::startup_panel(&fonts, &theme, "x", 0.0, sc).unwrap(), crate::chrome::startup_panel(&fonts, &theme, "x", 1.0, sc).unwrap());
+            assert_eq!(differ_outside(&a, &b, crate::chrome::startup_bar(), sc), 0, "painel {sc}");
+        }
+    }
 
     #[test]
     fn telas_modernas() {
