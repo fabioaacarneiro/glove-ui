@@ -2279,11 +2279,7 @@ impl<'a> Ui<'a> {
         let (changed, enter, focused) = self.editar_linha(id, r, buf, autofocus.then_some(true), true, px);
         // O campo.
         if self.theme.modern {
-            if focused {
-                self.c.fill(rrect(r.x - 3.0, r.y - 3.0, r.w + 6.0, r.h + 6.0, 9.0), &solid(with_alpha(self.theme.accent, 0.4)));
-            }
-            self.c.fill(rrect(r.x, r.y, r.w, r.h, 7.0), &solid(self.theme.control_border));
-            self.c.fill(rrect(r.x + 1.0, r.y + 1.0, r.w - 2.0, r.h - 2.0, 6.0), &solid(if self.theme.dark { rgba(30, 30, 32, 255) } else { Color::WHITE }));
+            self.field_well(r, focused);
         } else {
             self.c.fill(rrect(r.x - 2.0, r.y - 2.0, r.w + 4.0, r.h + 4.0, 9.0), &solid(with_alpha(self.theme.accent, if focused { 0.5 } else { 0.25 })));
             self.c.fill(rrect(r.x, r.y, r.w, r.h, 7.0), &solid(Color::WHITE));
@@ -2563,11 +2559,7 @@ impl<'a> Ui<'a> {
         let px = (r.h * 0.62).min(TEXT);
         self.campo_de_texto(id, r, value, autofocus, px, |ui, focused| {
             if ui.theme.modern {
-                if focused {
-                    ui.c.fill(rrect(r.x - 3.0, r.y - 3.0, r.w + 6.0, r.h + 6.0, 7.0), &solid(with_alpha(ui.theme.accent, 0.4)));
-                }
-                ui.c.fill(rrect(r.x, r.y, r.w, r.h, 5.0), &solid(ui.theme.control_border));
-                ui.c.fill(rrect(r.x + 1.0, r.y + 1.0, r.w - 2.0, r.h - 2.0, 4.0), &solid(if ui.theme.dark { rgba(30, 30, 32, 255) } else { Color::WHITE }));
+                ui.field_well(r, focused);
             } else {
                 ui.c.fill(rrect(r.x - 2.0, r.y - 2.0, r.w + 4.0, r.h + 4.0, 3.0), &solid(with_alpha(ui.theme.accent, if focused { 0.5 } else { 0.25 })));
                 ui.c.fill_rect(r.x, r.y, r.w, r.h, &solid(Color::WHITE));
@@ -2616,11 +2608,7 @@ impl<'a> Ui<'a> {
             // Moldura afundada + anel azul quando em foco (no moderno: liso e arredondado,
             // com o anel em volta).
             if ui.theme.modern {
-                if focused {
-                    ui.c.fill(rrect(r.x - 3.0, r.y - 3.0, r.w + 6.0, r.h + 6.0, 7.0), &solid(with_alpha(ui.theme.accent, 0.4)));
-                }
-                ui.c.fill(rrect(r.x, r.y, r.w, r.h, 5.0), &solid(ui.theme.control_border));
-                ui.c.fill(rrect(r.x + 1.0, r.y + 1.0, r.w - 2.0, r.h - 2.0, 4.0), &solid(if ui.theme.dark { rgba(30, 30, 32, 255) } else { Color::WHITE }));
+                ui.field_well(r, focused);
             } else {
                 if focused {
                     ui.c.fill(rrect(r.x - 3.0, r.y - 3.0, r.w + 6.0, r.h + 6.0, 5.0), &solid(with_alpha(ui.theme.accent, 0.45)));
@@ -2642,12 +2630,16 @@ impl<'a> Ui<'a> {
         }
         let (_, enter) = self.edit_line(id, r, value);
         let focused = self.mem.focus == Some(id);
-        if focused {
-            self.c.fill(rrect(r.x - 3.0, r.y - 3.0, r.w + 6.0, r.h + 6.0, 5.0), &solid(with_alpha(self.theme.accent, 0.45)));
+        if self.theme.modern {
+            self.field_well(r, focused);
+        } else {
+            if focused {
+                self.c.fill(rrect(r.x - 3.0, r.y - 3.0, r.w + 6.0, r.h + 6.0, 5.0), &solid(with_alpha(self.theme.accent, 0.45)));
+            }
+            self.c.fill_rect(r.x, r.y, r.w, r.h, &solid(rgba(130, 130, 135, 255)));
+            self.c.fill_rect(r.x + 1.0, r.y + 1.0, r.w - 2.0, r.h - 2.0, &solid(Color::WHITE));
+            self.c.fill_rect(r.x + 1.0, r.y + 1.0, r.w - 2.0, 3.0, &vgrad(r.y + 1.0, r.y + 4.0, &[(0.0, rgba(0, 0, 0, 40)), (1.0, rgba(0, 0, 0, 0))]));
         }
-        self.c.fill_rect(r.x, r.y, r.w, r.h, &solid(rgba(130, 130, 135, 255)));
-        self.c.fill_rect(r.x + 1.0, r.y + 1.0, r.w - 2.0, r.h - 2.0, &solid(Color::WHITE));
-        self.c.fill_rect(r.x + 1.0, r.y + 1.0, r.w - 2.0, 3.0, &vgrad(r.y + 1.0, r.y + 4.0, &[(0.0, rgba(0, 0, 0, 40)), (1.0, rgba(0, 0, 0, 0))]));
         let n = value.chars().count();
         let cur = (*self.mem.cursor.get(&id).unwrap_or(&n)).min(n);
         let step = 8.0;
@@ -3651,6 +3643,19 @@ impl<'a> Ui<'a> {
 
     /// O fundo de uma área funda (Moderno): um pouco mais escuro que a janela no escuro,
     /// branco no claro, com os cantos redondos.
+    /// A text field of the Modern look: the same sunken area as the lists (round corners,
+    /// a soft shade inside at the top, a thin rim), with the accent ring around it while it
+    /// has the cursor.
+    fn field_well(&mut self, r: Rect, focused: bool) {
+        if focused {
+            let remap = std::mem::replace(&mut self.c.dark_remap, false);
+            self.c.fill(rrect(r.x - 3.0, r.y - 3.0, r.w + 6.0, r.h + 6.0, WELL_R + 3.0), &solid(with_alpha(self.theme.accent, 0.45)));
+            self.c.dark_remap = remap;
+        }
+        self.well_fill(r);
+        self.well_edge(r);
+    }
+
     fn well_fill(&mut self, r: Rect) {
         let remap = std::mem::replace(&mut self.c.dark_remap, false);
         let bg = if self.theme.dark { rgba(24, 24, 26, 255) } else { Color::WHITE };
