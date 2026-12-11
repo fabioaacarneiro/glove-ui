@@ -878,19 +878,45 @@ impl OutputsInfo {
     }
 }
 
-/// Escala sugerida pela densidade da tela (pontos por polegada), em passos de 0,25.
-pub fn auto_scale(px: (u32, u32), mm: (u32, u32)) -> f64 {
+/// Diagonal (inches) that separates small screens (laptops) from large ones.
+pub const SMALL_SCREEN_INCHES: f64 = 16.0;
+
+/// The diagonal of the screen in inches, when its size (EDID) can be trusted.
+pub fn screen_inches(mm: (u32, u32)) -> Option<f64> {
     if mm.0 < 50 || mm.1 < 50 {
         // Sem tamanho físico confiável (projetores, alguns adaptadores).
-        return 1.0;
+        return None;
     }
-    let dpi = px.0 as f64 / (mm.0 as f64 / 25.4);
-    // Telas "minúsculas e densíssimas" (ex.: 160 × 90 mm numa 1920×1080) quase sempre
-    // são adaptadores e TVs que gravam a proporção (16:9) no lugar do tamanho.
-    if mm.0 < 200 && dpi > 200.0 {
-        return 1.0;
+    // "Minúsculas" (ex.: 160 × 90 mm): adaptadores e TVs que gravam a proporção (16:9)
+    // no lugar do tamanho.
+    if mm.0 <= 200 && mm.1 <= 120 {
+        return None;
     }
-    ((dpi / 135.0) * 4.0).round().clamp(4.0, 12.0) / 4.0
+    Some(((mm.0 as f64).powi(2) + (mm.1 as f64).powi(2)).sqrt() / 25.4)
+}
+
+/// The automatic scale of a screen in its native resolution `px` and size `mm`:
+///
+/// | resolution      | under 16" | 16" or more |
+/// |-----------------|-----------|-------------|
+/// | 1080p (and 1200)| 1.25      | 1           |
+/// | 2K (1440, 1600) | 1.5       | 1.25        |
+/// | 4K              | 1.75      | 1.5         |
+/// | 8K              | 2         | 1.75        |
+///
+/// Below 1080p, 1. Without a size to trust, as a large screen.
+pub fn auto_scale(px: (u32, u32), mm: (u32, u32)) -> f64 {
+    // The short side tells the class (a screen turned on its side too).
+    let short = px.0.min(px.1);
+    let small = screen_inches(mm).is_some_and(|d| d < SMALL_SCREEN_INCHES);
+    let (under, over) = match short {
+        0..=1049 => (1.0, 1.0),
+        1050..=1300 => (1.25, 1.0),
+        1301..=1800 => (1.5, 1.25),
+        1801..=3000 => (1.75, 1.5),
+        _ => (2.0, 1.75),
+    };
+    if small { under } else { over }
 }
 
 /// "1920x1080@60" -> (1920, 1080, 60).
@@ -2012,14 +2038,24 @@ mod monitor_tests {
 
     #[test]
     fn escala_automatica() {
-        // Notebook 13,5" 2256x1504 (≈201 ppp) -> 1,5.
+        // 15,6" Full HD -> 1,25; 24" Full HD -> 1.
+        assert_eq!(auto_scale((1920, 1080), (344, 194)), 1.25);
+        assert_eq!(auto_scale((1920, 1080), (527, 296)), 1.0);
+        // 13,5" 2256x1504 (2K) -> 1,5; 27" 1440p -> 1,25.
         assert_eq!(auto_scale((2256, 1504), (285, 190)), 1.5);
-        // 15,6" Full HD (≈141 ppp) -> 1.
-        assert_eq!(auto_scale((1920, 1080), (344, 194)), 1.0);
-        // 27" 4K (≈163 ppp) -> 1,25.
-        assert_eq!(auto_scale((3840, 2160), (597, 336)), 1.25);
-        // Sem tamanho físico.
+        assert_eq!(auto_scale((2560, 1440), (597, 336)), 1.25);
+        // 14" 4K -> 1,75; 27" 4K -> 1,5.
+        assert_eq!(auto_scale((3840, 2160), (310, 174)), 1.75);
+        assert_eq!(auto_scale((3840, 2160), (597, 336)), 1.5);
+        // 8K: 15" -> 2; 32" -> 1,75.
+        assert_eq!(auto_scale((7680, 4320), (332, 187)), 2.0);
+        assert_eq!(auto_scale((7680, 4320), (708, 398)), 1.75);
+        // Abaixo de 1080p, 1. Sem tamanho (ou só a proporção), como tela grande.
+        assert_eq!(auto_scale((1366, 768), (344, 194)), 1.0);
         assert_eq!(auto_scale((1920, 1080), (0, 0)), 1.0);
+        assert_eq!(auto_scale((3840, 2160), (160, 90)), 1.5);
+        // Em pé (girada), a mesma classe.
+        assert_eq!(auto_scale((1080, 1920), (194, 344)), 1.25);
         assert_eq!(parse_mode("1920x1080@60"), Some((1920, 1080, 60)));
         assert_eq!(parse_mode("1280x800"), Some((1280, 800, 0)));
     }
