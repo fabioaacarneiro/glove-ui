@@ -3453,20 +3453,11 @@ fn fan_dx(s: f32, bend: f32) -> f32 {
     bend * s.max(0.0).powf(2.0)
 }
 
-/// A inclinação máxima de um item do leque (graus).
-pub const FAN_TILT_MAX: f32 = 18.0;
 /// Espaço em cima do painel para os nomes do alto, quase em pé.
 const FAN_TILT_PAD: f32 = 230.0;
 
-/// A inclinação (graus, no sentido do relógio) do item na posição `s`: acompanha a
-/// tangente da curva, como num leque (0 junto do Dock, mais no alto).
-pub fn fan_tilt(s: f32, bend: f32) -> f32 {
-    let slope = 2.0 * bend * s.max(0.0) / FAN_STEP;
-    (slope.atan().to_degrees() * 0.6).min(FAN_TILT_MAX)
-}
-
-/// A inclinação (graus, no sentido do relógio) do nome na posição `s` de `slots`: gira em
-/// volta do ícone como os raios de uma roleta, quase deitado junto do Dock e cada vez mais
+/// A inclinação (graus, no sentido do relógio) do item na posição `s` de `slots` (o ícone
+/// e o nome juntos, como uma peça só): gira em volta do centro do ícone como os raios de uma roleta, quase deitado junto do Dock e cada vez mais
 /// em pé para o alto (uns 69° no último), acelerando no fim. Sem curva, deitado.
 pub fn fan_label_tilt(s: f32, slots: usize, bend: f32) -> f32 {
     let f = (s.max(0.0) / slots.max(1) as f32).min(1.0);
@@ -3525,10 +3516,9 @@ pub fn fan_hit(fonts: &Fonts, names: &[String], slots: usize, bend: f32, off: f3
     let dentro = |s: f32, lw: f32| {
         let (ix, iy) = fan_pos(slots, bend, s);
         let (cx, cy) = fan_pivot(slots, bend, s);
-        // O ícone, na inclinação dele; o nome, na dele (mais em pé).
-        let (ux, uy) = unrotate(x, y, cx, cy, fan_tilt(s, bend));
-        let no_icone = ux >= ix - 3.0 && ux < ix + FAN_ICON && uy >= iy - 3.0 && uy < iy + FAN_ICON + 3.0;
+        // O ícone e o nome giram juntos.
         let (lx, ly) = unrotate(x, y, cx, cy, fan_label_tilt(s, slots, bend));
+        let no_icone = lx >= ix - 3.0 && lx < ix + FAN_ICON && ly >= iy - 3.0 && ly < iy + FAN_ICON + 3.0;
         let no_nome = lx >= ix - 6.0 - lw && lx < ix && ly >= cy - 13.0 && ly < cy + 13.0;
         no_icone || no_nome
     };
@@ -3544,50 +3534,94 @@ pub fn fan_hit(fonts: &Fonts, names: &[String], slots: usize, bend: f32, off: f3
     }).map(StackPart::Item)
 }
 
+thread_local! {
+    /// The pictures of the fan's labels and icons, made once (the fan only turns and moves
+    /// them each frame): key and scale → picture.
+    static FAN_PIECES: std::cell::RefCell<std::collections::HashMap<(String, u32), std::rc::Rc<tiny_skia::Pixmap>>> = Default::default();
+}
+
+/// A piece of the fan (`w`×`h` points at `scale`), drawn by `draw` the first time it is
+/// asked for and kept.
+fn fan_piece(key: &str, scale: f32, w: f32, h: f32, draw: &dyn Fn(&mut Canvas)) -> Option<std::rc::Rc<tiny_skia::Pixmap>> {
+    let id = (key.to_string(), scale.to_bits());
+    if let Some(p) = FAN_PIECES.with(|m| m.borrow().get(&id).cloned()) {
+        return Some(p);
+    }
+    let mut c = Canvas::new(w, h, scale)?;
+    draw(&mut c);
+    let p = std::rc::Rc::new(c.pm);
+    FAN_PIECES.with(|m| {
+        let mut m = m.borrow_mut();
+        // A folder with many items, or after many scales: start over.
+        if m.len() > 400 {
+            m.clear();
+        }
+        m.insert(id, p.clone());
+    });
+    Some(p)
+}
+
+/// One piece of the fan in a frame: a label or an icon, made once (`pic`, at the fan's
+/// scale) and only turned and moved. `at` is its top-left corner and `pivot` the point it
+/// turns around, both in points inside the fan's texture (with the shadow margin); it turns
+/// `deg` degrees (clockwise) with the opacity `alpha`. `key` names the picture.
+pub struct FanPiece {
+    pub key: String,
+    pub pic: std::rc::Rc<tiny_skia::Pixmap>,
+    pub at: (f32, f32),
+    pub pivot: (f32, f32),
+    pub deg: f32,
+    pub alpha: f32,
+}
+
+/// The size of the fan's texture (with the shadow margin), in points.
+pub fn stack_fan_size(slots: usize, bend: f32) -> (f32, f32) {
+    let (w, h, _) = fan_geom(slots, bend);
+    (w + 2.0 * STACK_SHADOW, h + 2.0 * STACK_SHADOW)
+}
+
 /// O leque: os itens um sobre o outro, do Dock para cima, numa curva leve para a
 /// direita, cada um com o nome numa etiqueta escura à esquerda (azul sob o mouse), e
 /// no alto "Abrir no Arquivos" (ou "Mais N no Arquivos"). `off` é o primeiro item à
 /// vista, com fração enquanto rola (os itens deslizam pela curva e somem nas pontas);
-/// `t` (0 a 1) abre o leque a partir do ícone. A textura tem a sombra em volta.
-pub fn stack_fan(fonts: &Fonts, items: &[StackEntry], slots: usize, bend: f32, off: f32, t: f32, hover: Option<StackPart>, scale: f32) -> Option<Canvas> {
-    let (w, h, _) = fan_geom(slots, bend);
+/// `t` (0 a 1) abre o leque a partir do ícone. The pieces of the frame, bottom first: the
+/// compositor turns them on the GPU, `stack_fan` on the CPU.
+pub fn fan_pieces(fonts: &Fonts, items: &[StackEntry], slots: usize, bend: f32, off: f32, t: f32, hover: Option<StackPart>, scale: f32) -> Vec<FanPiece> {
     let m = STACK_SHADOW;
-    let mut c = Canvas::new(w + 2.0 * m, h + 2.0 * m, scale)?;
     let t = t.clamp(0.0, 1.0);
     let ease = 1.0 - (1.0 - t).powi(3);
-    // Um item na posição `s`, com a transparência `a` (desenhado à parte e posto com ela).
-    let um = |c: &mut Canvas, s: f32, a: f32, label: &str, icon: &dyn Fn(&mut Canvas, f32, f32), on: bool| {
+    let mut out = Vec::with_capacity(2 * slots + 2);
+    // Um item na posição `s`, com a transparência `a`: o nome e o ícone são figuras pequenas
+    // feitas uma vez (guardadas entre os quadros); cada quadro só as gira e põe no lugar.
+    let mut um = |s: f32, a: f32, label: &str, key: &str, icon: &dyn Fn(&mut Canvas, f32, f32), on: bool| {
         let s = s * ease;
         let a = a * t.min(1.0);
         if a <= 0.01 {
             return;
         }
+        let k = scale;
         let (ix, iy) = fan_pos(slots, bend, s);
-        let (t_lbl, lw) = fan_label(fonts, label);
-        let mut it = match Canvas::new(w + 2.0 * m, FAN_ICON + 12.0, c.scale) {
-            Some(x) => x,
-            None => return,
-        };
-        let mut nome = match Canvas::new(w + 2.0 * m, FAN_ICON + 12.0, c.scale) {
-            Some(x) => x,
-            None => return,
-        };
-        let y0 = iy - 6.0;
-        let (lx, ly) = (m + ix - 6.0 - lw, 6.0 + (FAN_ICON - 20.0) / 2.0);
-        // A etiqueta: escura e translúcida (azul sob o mouse), com uma sombra leve.
-        nome.fill(rrect(lx, ly + 1.0, lw, 20.0, 10.0), &solid(rgba(0, 0, 0, 50)));
-        nome.fill(rrect(lx, ly, lw, 20.0, 10.0), &solid(if on { rgba(38, 112, 232, 240) } else { rgba(32, 32, 34, 205) }));
-        fonts.draw(&mut nome, &t_lbl, lx + 9.0, ly + 14.5, 12.0, false, Color::WHITE);
-        icon(&mut it, m + ix, 6.0);
-        let k = c.scale;
-        // Cada parte gira em volta do centro do ícone: o ícone pouco, seguindo a curva; o
-        // nome como o raio de uma roleta.
         let (px, py) = fan_pivot(slots, bend, s);
-        for (pic, deg) in [(&nome, fan_label_tilt(s, slots, bend)), (&it, fan_tilt(s, bend))] {
-            let quality = if deg.abs() > 0.05 { tiny_skia::FilterQuality::Bilinear } else { tiny_skia::FilterQuality::Nearest };
-            let paint = tiny_skia::PixmapPaint { opacity: a, quality, ..Default::default() };
-            let tf = tiny_skia::Transform::from_translate(0.0, ((m + y0) * k).round()).post_concat(tiny_skia::Transform::from_rotate_at(deg, (m + px) * k, (m + py) * k));
-            c.draw_pixmap_t(pic.pm.as_ref(), &paint, tf);
+        let (t_lbl, lw) = fan_label(fonts, label);
+        const PAD: f32 = 3.0;
+        let lkey = format!("L\u{1}{t_lbl}\u{1}{on}");
+        let nome = fan_piece(&lkey, k, lw + 2.0 * PAD, 20.0 + 2.0 * PAD, &|it: &mut Canvas| {
+            // A etiqueta: escura e translúcida (azul sob o mouse), com uma sombra leve.
+            it.fill(rrect(PAD, PAD + 1.0, lw, 20.0, 10.0), &solid(rgba(0, 0, 0, 50)));
+            it.fill(rrect(PAD, PAD, lw, 20.0, 10.0), &solid(if on { rgba(38, 112, 232, 240) } else { rgba(32, 32, 34, 205) }));
+            fonts.draw(it, &t_lbl, PAD + 9.0, PAD + 14.5, 12.0, false, Color::WHITE);
+        });
+        let ikey = format!("I\u{1}{key}");
+        let pic = fan_piece(&ikey, k, FAN_ICON + 2.0 * PAD, FAN_ICON + 2.0 * PAD, &|it: &mut Canvas| icon(it, PAD, PAD));
+        // O ícone e o nome giram juntos em volta do centro do ícone, como o raio de uma
+        // roleta: o nome sai alinhado com o ícone.
+        let deg = fan_label_tilt(s, slots, bend);
+        // The round "open in Files" keeps its arrow pointing to the corner.
+        let ideg = if key.starts_with('\u{0}') { 0.0 } else { deg };
+        let parts = [(lkey, nome, (ix - 6.0 - lw, py - 10.0), deg), (ikey, pic, (ix, iy), ideg)];
+        for (key, pic, (x, y), deg) in parts {
+            let Some(pic) = pic else { continue };
+            out.push(FanPiece { key, pic, at: (m + x - PAD, m + y - PAD), pivot: (m + px, m + py), deg, alpha: a });
         }
     };
     let first = off.floor().max(0.0) as usize;
@@ -3596,12 +3630,23 @@ pub fn stack_fan(fonts: &Fonts, items: &[StackEntry], slots: usize, bend: f32, o
         // Some nas pontas enquanto desliza.
         let a = (s + 0.5).min(slots as f32 - 0.5 - s).clamp(0.0, 0.5) * 2.0;
         let it = &items[i];
-        um(&mut c, s, a, &it.name, &|c: &mut Canvas, x: f32, y: f32| stack_icon(c, fonts, it, x, y, FAN_ICON), hover == Some(StackPart::Item(i)));
+        // The thumbnail by a sample of its pixels (the same picture read again, when the
+        // stack opens again, keeps its piece).
+        let thumb = it.thumb.map_or(0u64, |p| {
+            let d = p.data();
+            let mut h = (p.width() as u64) << 32 | p.height() as u64;
+            for b in d.iter().step_by((d.len() / 256).max(1)) {
+                h = h.wrapping_mul(0x100000001b3) ^ *b as u64;
+            }
+            h
+        });
+        let key = format!("{}\u{1}{thumb}\u{1}{}", it.name, it.page);
+        um(s, a, &it.name, &key, &|c: &mut Canvas, x: f32, y: f32| stack_icon(c, fonts, it, x, y, FAN_ICON), hover == Some(StackPart::Item(i)));
     }
     // No alto: abre a pasta no Arquivos (com quantos itens ficaram de fora).
     let fora = items.len().saturating_sub(slots);
     let topo = if fora > 0 { tr!("Mais {} no Arquivos", fora) } else { tr!("Abrir no Arquivos").to_string() };
-    um(&mut c, slots as f32, 1.0, &topo, &|c: &mut Canvas, x: f32, y: f32| {
+    um(slots as f32, 1.0, &topo, "\u{0}open-folder", &|c: &mut Canvas, x: f32, y: f32| {
         // Um círculo com a seta, como no Mac.
         let (cx, cy, r) = (x + FAN_ICON / 2.0, y + FAN_ICON / 2.0, FAN_ICON * 0.36);
         let mut pb = tiny_skia::PathBuilder::new();
@@ -3615,6 +3660,24 @@ pub fn stack_fan(fonts: &Fonts, items: &[StackEntry], slots: usize, bend: f32, o
         pb.line_to(cx + 5.0, cy + 2.0);
         c.stroke(pb.finish(), &solid(rgba(255, 255, 255, 255)), 2.0);
     }, hover == Some(StackPart::OpenFolder));
+    out
+}
+
+/// The fan drawn on the CPU (without a GPU to turn the pieces): the pieces of the frame
+/// composed in one picture with the shadow margin.
+pub fn stack_fan(fonts: &Fonts, items: &[StackEntry], slots: usize, bend: f32, off: f32, t: f32, hover: Option<StackPart>, scale: f32) -> Option<Canvas> {
+    let (w, h) = stack_fan_size(slots, bend);
+    let mut c = Canvas::new(w, h, scale)?;
+    let k = c.scale;
+    for p in fan_pieces(fonts, items, slots, bend, off, t, hover, scale) {
+        let turned = p.deg.abs() > 0.05;
+        let quality = if turned { tiny_skia::FilterQuality::Bilinear } else { tiny_skia::FilterQuality::Nearest };
+        let paint = tiny_skia::PixmapPaint { opacity: p.alpha, quality, ..Default::default() };
+        let (dx, dy) = (p.at.0 * k, p.at.1 * k);
+        let (dx, dy) = if turned { (dx, dy) } else { (dx.round(), dy.round()) };
+        let tf = tiny_skia::Transform::from_translate(dx, dy).post_concat(tiny_skia::Transform::from_rotate_at(p.deg, p.pivot.0 * k, p.pivot.1 * k));
+        c.draw_pixmap_t(p.pic.as_ref().as_ref(), &paint, tf);
+    }
     Some(c)
 }
 
@@ -3633,16 +3696,65 @@ mod separator_tests {
 mod fan_tilt_tests {
     use super::*;
 
+    /// GLOVE_FAN_BENCH=1: the performance battery of the fan. For each scale, the time of a
+    /// frame (average and worst) while it opens, while it scrolls and while the mouse goes
+    /// over the items, with text pages and photo thumbnails, 30 items and 12 slots.
     #[test]
-    fn bottom_is_straight_top_is_tilted() {
-        assert_eq!(fan_tilt(0.0, FAN_BEND), 0.0);
-        let top = fan_tilt(FAN_MAX as f32, FAN_BEND);
-        assert!((8.0..=18.0).contains(&top), "topo: {top}°");
-        // Cresce com a posição e nunca passa do máximo.
-        assert!(fan_tilt(3.0, FAN_BEND) < fan_tilt(6.0, FAN_BEND));
-        assert!(fan_tilt(100.0, FAN_BEND) <= FAN_TILT_MAX);
-        // Sem curva (borda da tela), sem inclinação.
-        assert_eq!(fan_tilt(10.0, 0.0), 0.0);
+    #[ignore]
+    fn bench_fan_frame() {
+        if std::env::var_os("GLOVE_FAN_BENCH").is_none() {
+            return;
+        }
+        let Some(fonts) = crate::Fonts::load_system() else { return };
+        let mut page = tiny_skia::Pixmap::new(120, 150).unwrap();
+        page.fill(tiny_skia::Color::WHITE);
+        let mut photo = tiny_skia::Pixmap::new(640, 480).unwrap();
+        photo.fill(tiny_skia::Color::from_rgba8(90, 120, 200, 255));
+        let items: Vec<StackEntry> = (0..30)
+            .map(|i| match i % 3 {
+                0 => StackEntry { icon: Icon::from_name("text-x-generic"), name: format!("vendas-duplicadas-e-chargeback-{i}.md"), thumb: Some(&page), page: true },
+                1 => StackEntry { icon: Icon::from_name("image-x-generic"), name: format!("orkut-supporter-bloom-{i}.png"), thumb: Some(&photo), page: false },
+                _ => StackEntry { icon: Icon::from_name("application-pdf"), name: format!("out-801ab5e7-a369-4007-b154-{i}.pdf"), thumb: None, page: false },
+            })
+            .collect();
+        let slots = 12;
+        let n = 40;
+        let run = |label: &str, scale: f32, f: &dyn Fn(usize) -> (f32, f32, Option<StackPart>)| {
+            let mut times = Vec::new();
+            for i in 0..n {
+                let (off, t, hover) = f(i);
+                let t0 = std::time::Instant::now();
+                let _ = stack_fan(&fonts, &items, slots, FAN_BEND, off, t, hover, scale);
+                times.push(t0.elapsed().as_secs_f64() * 1000.0);
+            }
+            // The GPU path: only the list of pieces (the turning is the GPU's).
+            let mut gpu = Vec::new();
+            for i in 0..n {
+                let (off, t, hover) = f(i);
+                let t0 = std::time::Instant::now();
+                std::hint::black_box(fan_pieces(&fonts, &items, slots, FAN_BEND, off, t, hover, scale));
+                gpu.push(t0.elapsed().as_secs_f64() * 1000.0);
+            }
+            let avg = times.iter().sum::<f64>() / times.len() as f64;
+            let worst = times.iter().cloned().fold(0.0, f64::max);
+            let gavg = gpu.iter().sum::<f64>() / gpu.len() as f64;
+            let gworst = gpu.iter().cloned().fold(0.0, f64::max);
+            eprintln!("{label:<22} scale {scale:<4} CPU avg {avg:6.2} ms worst {worst:6.2} ms | pieces (GPU path) avg {gavg:5.3} ms worst {gworst:5.3} ms");
+        };
+        for scale in [1.0, 1.25, 2.0] {
+            let (w, h, _) = fan_geom(slots, FAN_BEND);
+            let t0 = std::time::Instant::now();
+            for _ in 0..20 {
+                let c = Canvas::new(w + 2.0 * STACK_SHADOW, h + 2.0 * STACK_SHADOW, scale).unwrap();
+                std::hint::black_box(&c);
+            }
+            eprintln!("empty canvas {}x{} px: {:.2} ms", ((w + 2.0 * STACK_SHADOW) * scale) as u32, ((h + 2.0 * STACK_SHADOW) * scale) as u32, t0.elapsed().as_secs_f64() * 1000.0 / 20.0);
+            FAN_PIECES.with(|m| m.borrow_mut().clear());
+            run("open (first time)", scale, &|i| (0.0, i as f32 / n as f32, None));
+            run("open (again)", scale, &|i| (0.0, i as f32 / n as f32, None));
+            run("scroll", scale, &|i| (i as f32 * 0.4, 1.0, None));
+            run("mouse over items", scale, &|i| (0.0, 1.0, Some(StackPart::Item(i % slots))));
+        }
     }
 
     #[test]
