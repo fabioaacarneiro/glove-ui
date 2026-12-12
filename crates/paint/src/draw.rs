@@ -143,7 +143,7 @@ fn remember(tag: u64, p: [f32; 4], s: &[(f32, Color)], shader: &Shader<'static>)
     RECENT.with(|r| {
         let mut r = r.borrow_mut();
         let (list, at) = &mut *r;
-        let geom = (tag == 21).then(|| (p, eff_stops(s)));
+        let geom = (tag == 21 || tag == 22).then(|| (p, eff_stops(s)));
         if list.len() < 8 {
             list.push((k.finish(), shader.clone(), geom));
         } else {
@@ -159,7 +159,56 @@ fn recall(shader: &Shader) -> Option<u64> {
 
 /// The points and stops of a linear gradient created a moment ago.
 fn recall_linear(shader: &Shader) -> Option<([f32; 4], Vec<(f32, Color)>)> {
+    if !matches!(shader, Shader::LinearGradient(_)) {
+        return None;
+    }
     RECENT.with(|r| r.borrow().0.iter().find(|(_, s, _)| s == shader).and_then(|(_, _, g)| g.clone()))
+}
+
+/// The center, radius and stops of a radial gradient created a moment ago (`radial`).
+fn recall_radial(shader: &Shader) -> Option<([f32; 4], Vec<(f32, Color)>)> {
+    if !matches!(shader, Shader::RadialGradient(_)) {
+        return None;
+    }
+    RECENT.with(|r| r.borrow().0.iter().find(|(_, s, _)| s == shader).and_then(|(_, _, g)| g.clone()))
+}
+
+/// A shape made a moment ago by `rrect4`, `circle` or `oval` (points): what the GPU draws
+/// by its distance (see `gpu::GCmd::Shape`), without painting the path on the CPU.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ShapeGeo {
+    /// x, y, w, h and the corners (top-left, top-right, bottom-right, bottom-left).
+    RRect([f32; 4], [f32; 4]),
+    /// The oval inside x, y, w, h.
+    Oval([f32; 4]),
+}
+
+thread_local! {
+    /// The last shapes made, by the fingerprint of their path.
+    static SHAPES: std::cell::RefCell<([(u64, ShapeGeo); 16], usize)> = const { std::cell::RefCell::new(([(0, ShapeGeo::Oval([0.0; 4])); 16], 0)) };
+}
+
+fn path_key(p: &Path) -> u64 {
+    let mut k = Fp::new(31);
+    k.path(p);
+    k.finish()
+}
+
+fn remember_shape(p: &Option<Path>, g: ShapeGeo) {
+    if let Some(p) = p {
+        let key = path_key(p);
+        SHAPES.with(|r| {
+            let mut r = r.borrow_mut();
+            let at = r.1;
+            r.0[at] = (key, g);
+            r.1 = (at + 1) % 16;
+        });
+    }
+}
+
+fn recall_shape(p: &Path) -> Option<ShapeGeo> {
+    let key = path_key(p);
+    SHAPES.with(|r| r.borrow().0.iter().find(|(k, _)| *k == key).map(|(_, g)| *g))
 }
 
 /// The color of a gradient at `t` (stops clamped at the ends), mixed as tiny-skia does:
@@ -230,7 +279,9 @@ pub fn rrect4(x: f32, y: f32, w: f32, h: f32, r: [f32; 4]) -> Option<Path> {
         pb.cubic_to(x, y + tl * K, x + tl * K, y, x + tl, y);
     }
     pb.close();
-    pb.finish()
+    let p = pb.finish();
+    remember_shape(&p, ShapeGeo::RRect([x, y, w, h], [tl, tr, br, bl]));
+    p
 }
 
 pub fn rrect(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<Path> {
@@ -238,11 +289,15 @@ pub fn rrect(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<Path> {
 }
 
 pub fn circle(cx: f32, cy: f32, r: f32) -> Option<Path> {
-    PathBuilder::from_circle(cx, cy, r)
+    let p = PathBuilder::from_circle(cx, cy, r);
+    remember_shape(&p, ShapeGeo::Oval([cx - r, cy - r, 2.0 * r, 2.0 * r]));
+    p
 }
 
 pub fn oval(x: f32, y: f32, w: f32, h: f32) -> Option<Path> {
-    Rect::from_xywh(x, y, w, h).and_then(PathBuilder::from_oval)
+    let p = Rect::from_xywh(x, y, w, h).and_then(PathBuilder::from_oval);
+    remember_shape(&p, ShapeGeo::Oval([x, y, w, h]));
+    p
 }
 
 /// Ruído determinístico barato.
@@ -856,6 +911,68 @@ impl Canvas {
         }
     }
 
+    /// GPU mode: a rounded rectangle, circle or oval (made a moment ago by `rrect4`,
+    /// `circle`, `oval`) filled (`width` 0) or outlined, with a solid color or a linear or
+    /// radial gradient, goes in the list as a shape the GPU draws by its distance; the CPU
+    /// paints nothing. `true` = listed. Anything else (other paths, patterns, other blend
+    /// modes, more than 8 stops) is painted on the CPU as before.
+    fn gpu_shape(&mut self, p: &Path, paint: &Paint, width: f32) -> bool {
+        if self.gpu.is_none() || self.empty || paint.blend_mode != tiny_skia::BlendMode::SourceOver {
+            return false;
+        }
+        let Some(geo) = recall_shape(p) else { return false };
+        let k = self.scale;
+        let fill = match &paint.shader {
+            Shader::SolidColor(c) => crate::gpu::GFill::Solid(crate::gpu::premul_f(*c)),
+            Shader::LinearGradient(_) => match recall_linear(&paint.shader) {
+                Some((g, stops)) if stops.len() <= 8 => crate::gpu::GFill::Linear([g[0] * k, g[1] * k, g[2] * k, g[3] * k], stops.iter().map(|(t, c)| (*t, [c.red(), c.green(), c.blue(), c.alpha()])).collect()),
+                _ => return false,
+            },
+            Shader::RadialGradient(_) => match recall_radial(&paint.shader) {
+                Some((g, stops)) if stops.len() <= 8 => crate::gpu::GFill::Radial([g[0] * k, g[1] * k, g[2] * k, 0.0], stops.iter().map(|(t, c)| (*t, [c.red(), c.green(), c.blue(), c.alpha()])).collect()),
+                _ => return false,
+            },
+            _ => return false,
+        };
+        // The paint for the CPU, if the list is played there (no borrowed picture in it).
+        let shader: Shader<'static> = match &paint.shader {
+            Shader::SolidColor(c) => Shader::SolidColor(*c),
+            Shader::LinearGradient(g) => Shader::LinearGradient(g.clone()),
+            Shader::RadialGradient(g) => Shader::RadialGradient(g.clone()),
+            _ => return false,
+        };
+        let mut owned = Paint::default();
+        owned.shader = shader;
+        owned.blend_mode = paint.blend_mode;
+        owned.anti_alias = paint.anti_alias;
+        owned.colorspace = paint.colorspace;
+        owned.force_hq_pipeline = paint.force_hq_pipeline;
+        let (rect, radii, oval) = match geo {
+            ShapeGeo::RRect(r, c) => (r, c, false),
+            ShapeGeo::Oval(r) => (r, [0.0; 4], true),
+        };
+        let pad = width / 2.0 + 1.0;
+        if !self.visible(rect[0] - pad, rect[1] - pad, rect[2] + 2.0 * pad, rect[3] + 2.0 * pad) {
+            return true;
+        }
+        let Some(clip) = self.gpu_begin() else { return true };
+        let rect = [rect[0] * k, rect[1] * k, (rect[0] + rect[2]) * k, (rect[1] + rect[3]) * k];
+        if let Some(g) = &mut self.gpu {
+            g.cmds.push(crate::gpu::GCmd::Shape(Box::new(crate::gpu::ShapeCmd {
+                rect,
+                radii: radii.map(|r| r * k),
+                oval,
+                stroke: width * k,
+                fill,
+                clip,
+                path: p.clone(),
+                paint: owned,
+                scale: k,
+            })));
+        }
+        true
+    }
+
     /// GPU mode: a rectangle of one color in pixels (cropped). `true` = listed.
     fn gpu_rect(&mut self, r: [i32; 4], c: Color) -> bool {
         if self.gpu.is_none() {
@@ -1234,6 +1351,9 @@ impl Canvas {
         let mapped = self.remap_paint(paint);
         let paint = mapped.as_ref().unwrap_or(paint);
         if let Some(p) = path {
+            if rule == FillRule::Winding && self.gpu_shape(&p, paint, 0.0) {
+                return;
+            }
             if self.note_path(2 + rule as u64 * 100, &p, paint, 0.0, 1.0) || !self.path_visible(&p, 1.0) {
                 return;
             }
@@ -1257,6 +1377,9 @@ impl Canvas {
         };
         let paint = mapped.as_ref().unwrap_or(paint);
         if let Some(p) = path {
+            if width > 0.0 && self.gpu_shape(&p, paint, width) {
+                return;
+            }
             if self.note_path(3, &p, paint, width, width + 1.0) || !self.path_visible(&p, width + 1.0) {
                 return;
             }

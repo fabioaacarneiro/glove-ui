@@ -86,6 +86,9 @@ api!(Gles {
     glUniform1i: fn(i32, i32);
     glUniform1f: fn(i32, f32);
     glUniform2f: fn(i32, f32, f32);
+    glUniform4f: fn(i32, f32, f32, f32, f32);
+    glUniform1fv: fn(i32, i32, *const f32);
+    glUniform4fv: fn(i32, i32, *const f32);
     glGenTextures: fn(i32, *mut u32);
     glBindTexture: fn(u32, u32);
     glTexParameteri: fn(u32, u32, i32);
@@ -125,6 +128,70 @@ precision mediump float;
 varying highp vec2 v_uv; varying vec4 v_color; varying float v_mode;
 uniform sampler2D u_tex; uniform sampler2D u_img;
 void main() { gl_FragColor = v_mode > 0.5 ? texture2D(u_img, v_uv) : v_color * texture2D(u_tex, v_uv).a; }\0";
+
+// Shapes (rounded rectangles and ovals, `GCmd::Shape`): each pixel takes the distance to
+// the edge (smooth over one pixel) and its color, solid or from a linear or radial gradient
+// (stops mixed unpremultiplied, as tiny-skia does). The positions go in pixels.
+const SHAPE_VS: &str = "attribute vec2 a_pos;
+uniform vec2 u_size; uniform float u_flip;
+varying highp vec2 v_p;
+void main() { v_p = a_pos;
+  gl_Position = vec4(a_pos.x / u_size.x * 2.0 - 1.0, (1.0 - a_pos.y / u_size.y * 2.0) * u_flip, 0.0, 1.0); }\0";
+const SHAPE_FS: &str = "#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+varying highp vec2 v_p;
+uniform vec4 u_rect; uniform vec4 u_rad; uniform float u_oval; uniform float u_stroke;
+uniform float u_kind; uniform vec4 u_color; uniform vec4 u_geom; uniform float u_n;
+uniform float u_pos[8]; uniform vec4 u_col[8];
+float sd_rrect(vec2 q, vec2 b, vec4 r) {
+  float rr = q.x < 0.0 ? (q.y < 0.0 ? r.x : r.w) : (q.y < 0.0 ? r.y : r.z);
+  vec2 d = abs(q) - b + rr;
+  return min(max(d.x, d.y), 0.0) + length(max(d, 0.0)) - rr;
+}
+float sd_oval(vec2 q, vec2 ab) {
+  float k0 = length(q / ab);
+  float k1 = length(q / (ab * ab));
+  return k0 * (k0 - 1.0) / max(k1, 1e-6);
+}
+vec4 grad(float t) {
+  if (t <= u_pos[0]) return u_col[0];
+  vec4 r = u_col[0];
+  for (int i = 0; i < 7; i++) {
+    if (float(i + 1) >= u_n) break;
+    float p0 = u_pos[i];
+    float p1 = u_pos[i + 1];
+    if (t <= p1) {
+      float k = p1 > p0 ? (t - p0) / (p1 - p0) : 1.0;
+      return mix(u_col[i], u_col[i + 1], k);
+    }
+    r = u_col[i + 1];
+  }
+  return r;
+}
+void main() {
+  vec2 c = (u_rect.xy + u_rect.zw) * 0.5;
+  vec2 b = (u_rect.zw - u_rect.xy) * 0.5;
+  vec2 q = v_p - c;
+  float d = u_oval > 0.5 ? sd_oval(q, b) : sd_rrect(q, b, u_rad);
+  if (u_stroke > 0.0) d = abs(d) - u_stroke * 0.5;
+  float cov = clamp(0.5 - d, 0.0, 1.0);
+  vec4 col = u_color;
+  if (u_kind > 0.5) {
+    float t;
+    if (u_kind < 1.5) {
+      vec2 e = u_geom.zw - u_geom.xy;
+      t = dot(v_p - u_geom.xy, e) / max(dot(e, e), 1e-6);
+    } else {
+      t = length(v_p - u_geom.xy) / max(u_geom.z, 1e-6);
+    }
+    vec4 u = grad(t);
+    col = vec4(u.rgb * u.a, u.a);
+  }
+  gl_FragColor = col * cov;
+}\0";
 
 /// One corner of a quad: position and texture (pixels), color (premultiplied) and mode.
 #[repr(C)]
@@ -170,6 +237,9 @@ pub struct Painter {
     /// Program, its uniforms (size, size of the picture page) and the buffers (vertices,
     /// indices), made with the first draw.
     prog: Option<(u32, i32, i32, u32, u32)>,
+    /// The program of shapes and its uniforms (see `SHAPE_UNIFORMS`); `Some(None)`: it did
+    /// not compile (shapes are then painted on the CPU, as pictures).
+    shape: Option<Option<(u32, [i32; 12])>>,
     u_flip: i32,
     atlas: Option<Atlas>,
     image_tex: u32,
@@ -227,7 +297,7 @@ impl Painter {
             let load_binary = lib.get::<*const c_void>(b"glProgramBinary\0").ok().map(|s| *s).filter(|p| !p.is_null());
             let binary = get_binary.zip(load_binary).map(|(g, l)| (std::mem::transmute::<*const c_void, GetBinary>(g), std::mem::transmute::<*const c_void, LoadBinary>(l)));
             let gl = Gles::load(&lib, extra)?;
-            Some(Self { _lib: lib, gl, bind_sampler, divisor, binary, prog: None, u_flip: -1, atlas: None, image_tex: 0, max_tex: 2048, verts: Vec::new(), page: Vec::new(), page_w: 0, page_h: 0, shelf: (0, 0, 0), reject_software: false, cached: HashMap::new(), cached_bytes: 0, tick: 0 })
+            Some(Self { _lib: lib, gl, bind_sampler, divisor, binary, prog: None, shape: None, u_flip: -1, atlas: None, image_tex: 0, max_tex: 2048, verts: Vec::new(), page: Vec::new(), page_w: 0, page_h: 0, shelf: (0, 0, 0), reject_software: false, cached: HashMap::new(), cached_bytes: 0, tick: 0 })
         }
     }
 
@@ -594,6 +664,14 @@ impl Painter {
             let solid = [1.0, 1.0, 1.0, 1.0];
             for c in cmds {
                 match c {
+                    GCmd::Shape(sh) => {
+                        self.flush();
+                        if !self.draw_shape(sh, w, h, flip) {
+                            // Without the program: the shape painted on the CPU, as a picture.
+                            self.shape_as_picture(sh, w, h, flip);
+                        }
+                        (self.gl.glUseProgram)(prog);
+                    }
                     GCmd::Rect { r, color } => Self::quad(&mut self.verts, r.map(|v| v as f32), solid, *color, 0),
                     GCmd::Glyph { x, y, key, bits, clip, color } => {
                         let slot = match self.glyph_slot(*key, bits) {
@@ -737,6 +815,142 @@ impl Painter {
             self.flush();
             true
         }
+    }
+
+    /// The program of shapes, compiled the first time.
+    unsafe fn shape_program(&mut self) -> Option<(u32, [i32; 12])> {
+        if let Some(p) = self.shape {
+            return p;
+        }
+        let made = unsafe {
+            let gl = &self.gl;
+            let shader = |kind: u32, src: &str| {
+                let s = (gl.glCreateShader)(kind);
+                let p = src.as_ptr() as *const c_char;
+                (gl.glShaderSource)(s, 1, &p, std::ptr::null());
+                (gl.glCompileShader)(s);
+                let mut ok = 0;
+                (gl.glGetShaderiv)(s, GL_COMPILE_STATUS, &mut ok);
+                (ok != 0).then_some(s)
+            };
+            match (shader(GL_VERTEX_SHADER, SHAPE_VS), shader(GL_FRAGMENT_SHADER, SHAPE_FS)) {
+                (Some(vs), Some(fs)) => {
+                    let prog = (gl.glCreateProgram)();
+                    (gl.glAttachShader)(prog, vs);
+                    (gl.glAttachShader)(prog, fs);
+                    (gl.glBindAttribLocation)(prog, 0, c"a_pos".as_ptr());
+                    (gl.glLinkProgram)(prog);
+                    (gl.glDeleteShader)(vs);
+                    (gl.glDeleteShader)(fs);
+                    let mut ok = 0;
+                    (gl.glGetProgramiv)(prog, GL_LINK_STATUS, &mut ok);
+                    if ok == 0 {
+                        (gl.glDeleteProgram)(prog);
+                        None
+                    } else {
+                        let names = [c"u_size", c"u_flip", c"u_rect", c"u_rad", c"u_oval", c"u_stroke", c"u_kind", c"u_color", c"u_geom", c"u_n", c"u_pos", c"u_col"];
+                        let mut loc = [0i32; 12];
+                        for (l, n) in loc.iter_mut().zip(names) {
+                            *l = (gl.glGetUniformLocation)(prog, n.as_ptr());
+                        }
+                        Some((prog, loc))
+                    }
+                }
+                _ => None,
+            }
+        };
+        if made.is_none() {
+            eprintln!("glove: the program of shapes did not compile; shapes painted on the CPU");
+        }
+        self.shape = Some(made);
+        made
+    }
+
+    /// Draws one shape with its program. `false`: no program.
+    unsafe fn draw_shape(&mut self, sh: &crate::gpu::ShapeCmd, w: i32, h: i32, flip: bool) -> bool {
+        let Some((sp, loc)) = (unsafe { self.shape_program() }) else { return false };
+        let Some((_, _, _, vbo, _)) = self.prog else { return false };
+        let pad = sh.stroke / 2.0 + 1.5;
+        let r = [
+            (sh.rect[0] - pad).floor().max(sh.clip[0] as f32).max(0.0),
+            (sh.rect[1] - pad).floor().max(sh.clip[1] as f32).max(0.0),
+            (sh.rect[2] + pad).ceil().min(sh.clip[2] as f32).min(w as f32),
+            (sh.rect[3] + pad).ceil().min(sh.clip[3] as f32).min(h as f32),
+        ];
+        if r[0] >= r[2] || r[1] >= r[3] {
+            return true;
+        }
+        unsafe {
+            let gl = &self.gl;
+            (gl.glUseProgram)(sp);
+            (gl.glUniform2f)(loc[0], w as f32, h as f32);
+            (gl.glUniform1f)(loc[1], if flip { -1.0 } else { 1.0 });
+            (gl.glUniform4f)(loc[2], sh.rect[0], sh.rect[1], sh.rect[2], sh.rect[3]);
+            (gl.glUniform4f)(loc[3], sh.radii[0], sh.radii[1], sh.radii[2], sh.radii[3]);
+            (gl.glUniform1f)(loc[4], if sh.oval { 1.0 } else { 0.0 });
+            (gl.glUniform1f)(loc[5], sh.stroke);
+            let (kind, color, geom, stops): (f32, [f32; 4], [f32; 4], &[(f32, [f32; 4])]) = match &sh.fill {
+                crate::gpu::GFill::Solid(c) => (0.0, *c, [0.0; 4], &[]),
+                crate::gpu::GFill::Linear(g, st) => (1.0, [0.0; 4], *g, st),
+                crate::gpu::GFill::Radial(g, st) => (2.0, [0.0; 4], *g, st),
+            };
+            (gl.glUniform1f)(loc[6], kind);
+            (gl.glUniform4f)(loc[7], color[0], color[1], color[2], color[3]);
+            (gl.glUniform4f)(loc[8], geom[0], geom[1], geom[2], geom[3]);
+            (gl.glUniform1f)(loc[9], stops.len() as f32);
+            if !stops.is_empty() {
+                let mut pos = [0f32; 8];
+                let mut col = [0f32; 32];
+                for (i, (t, c)) in stops.iter().take(8).enumerate() {
+                    pos[i] = *t;
+                    col[i * 4..i * 4 + 4].copy_from_slice(c);
+                }
+                (gl.glUniform1fv)(loc[10], 8, pos.as_ptr());
+                (gl.glUniform4fv)(loc[11], 8, col.as_ptr());
+            }
+            let mut v = Vec::with_capacity(4);
+            Self::quad(&mut v, r, [0.0; 4], [0.0; 4], 0);
+            (gl.glBindBuffer)(GL_ARRAY_BUFFER, vbo);
+            (gl.glBufferData)(GL_ARRAY_BUFFER, std::mem::size_of_val(v.as_slice()) as isize, v.as_ptr() as *const c_void, GL_STREAM_DRAW);
+            for (i, n, ty, norm, off) in [(0u32, 2, GL_FLOAT, 0u8, 0usize), (1, 2, GL_FLOAT, 0, 8), (2, 4, GL_UNSIGNED_BYTE, 1, 16), (3, 1, GL_UNSIGNED_BYTE, 0, 20)] {
+                (gl.glEnableVertexAttribArray)(i);
+                (gl.glVertexAttribPointer)(i, n, ty, norm, std::mem::size_of::<Vert>() as i32, off as *const c_void);
+            }
+            (gl.glDrawElements)(GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, std::ptr::null());
+        }
+        true
+    }
+
+    /// Without the program of shapes: the shape painted on the CPU and drawn as a picture.
+    unsafe fn shape_as_picture(&mut self, sh: &crate::gpu::ShapeCmd, w: i32, h: i32, flip: bool) {
+        let pad = sh.stroke / 2.0 + 2.0;
+        let x0 = ((sh.rect[0] - pad).floor() as i32).max(sh.clip[0]).max(0);
+        let y0 = ((sh.rect[1] - pad).floor() as i32).max(sh.clip[1]).max(0);
+        let x1 = ((sh.rect[2] + pad).ceil() as i32).min(sh.clip[2]).min(w);
+        let y1 = ((sh.rect[3] + pad).ceil() as i32).min(sh.clip[3]).min(h);
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        let Some(mut pm) = tiny_skia::Pixmap::new((x1 - x0) as u32, (y1 - y0) as u32) else { return };
+        let moved = crate::gpu::ShapeCmd {
+            rect: sh.rect,
+            radii: sh.radii,
+            oval: sh.oval,
+            stroke: sh.stroke,
+            fill: sh.fill.clone(),
+            clip: [0, 0, x1 - x0, y1 - y0],
+            path: sh.path.clone().transform(tiny_skia::Transform::from_translate(-x0 as f32 / sh.scale, -y0 as f32 / sh.scale)).unwrap_or_else(|| sh.path.clone()),
+            paint: sh.paint.clone(),
+            scale: sh.scale,
+        };
+        crate::gpu::replay(&[GCmd::Shape(Box::new(moved))], &mut pm);
+        let cmd = GCmd::Image { x: x0, y: y0, w: (x1 - x0) as u32, h: (y1 - y0) as u32, data: pm.data().to_vec() };
+        // Drawn on its own (the page of pictures of the list around it is kept).
+        let page_w = self.page_w;
+        unsafe {
+            self.draw(w, h, std::slice::from_ref(&cmd), false, flip);
+        }
+        self.page_w = page_w;
     }
 
     /// Leaves the GL state as the other users of the context expect it (the compositor).

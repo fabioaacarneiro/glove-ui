@@ -43,6 +43,33 @@ pub fn new_picture_id() -> u64 {
     0x7069_6300_0000_0000 | NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
+/// How a shape is filled: a premultiplied color, or a gradient (pixels: two points for a
+/// linear one, center and radius for a radial one) with its stops (unpremultiplied colors,
+/// mixed as tiny-skia mixes them).
+#[derive(Clone, Debug)]
+pub enum GFill {
+    Solid([f32; 4]),
+    Linear([f32; 4], Vec<(f32, [f32; 4])>),
+    Radial([f32; 4], Vec<(f32, [f32; 4])>),
+}
+
+/// A rounded rectangle or an oval the GPU draws by its distance (`Canvas::gpu_shape`).
+/// The path and the paint go along: played on the CPU, it is painted as before.
+pub struct ShapeCmd {
+    /// x0, y0, x1, y1 in pixels.
+    pub rect: [f32; 4],
+    /// The corners (top-left, top-right, bottom-right, bottom-left), pixels.
+    pub radii: [f32; 4],
+    pub oval: bool,
+    /// The width of the outline in pixels; 0: filled.
+    pub stroke: f32,
+    pub fill: GFill,
+    pub clip: [i32; 4],
+    pub path: tiny_skia::Path,
+    pub paint: tiny_skia::Paint<'static>,
+    pub scale: f32,
+}
+
 pub enum GCmd {
     /// A rectangle of one color (premultiplied RGBA, 0 to 1), already cropped.
     Rect { r: [i32; 4], color: [f32; 4] },
@@ -58,6 +85,8 @@ pub enum GCmd {
     /// of a view changing in Files) is moved by the GPU, not painted again on the CPU and
     /// sent as a new picture every frame. Cropped to `clip`.
     Sprite { dst: [f32; 4], w: u32, h: u32, id: u64, data: Pic, clip: [i32; 4] },
+    /// A rounded rectangle or an oval, filled or outlined (see `ShapeCmd`).
+    Shape(Box<ShapeCmd>),
     /// Makes a rectangle transparent (what is under the window shows there).
     Clear { r: [i32; 4] },
     /// Multiplies what is there by `cov` (0 to 255, one byte per pixel, `w`×`h` at (x, y)):
@@ -139,9 +168,34 @@ pub fn premul_f(c: tiny_skia::Color) -> [f32; 4] {
 
 /// Plays a list on the CPU (over what `pm` has): the reference of what the GPU draws, and
 /// the way back when there is no GPU.
+/// A shape played on the CPU: its path painted as `Canvas::fill`/`stroke` would, cut to its
+/// clip.
+fn paint_shape(pm: &mut tiny_skia::Pixmap, sh: &ShapeCmd) {
+    let (pw, ph) = (pm.width() as i32, pm.height() as i32);
+    let [x0, y0, x1, y1] = [sh.clip[0].max(0), sh.clip[1].max(0), sh.clip[2].min(pw), sh.clip[3].min(ph)];
+    if x0 >= x1 || y0 >= y1 {
+        return;
+    }
+    let mask = if [x0, y0, x1, y1] == [0, 0, pw, ph] {
+        None
+    } else {
+        let mut m = tiny_skia::Mask::new(pm.width(), pm.height());
+        if let (Some(m), Some(r)) = (m.as_mut(), tiny_skia::Rect::from_ltrb(x0 as f32, y0 as f32, x1 as f32, y1 as f32)) {
+            m.fill_path(&tiny_skia::PathBuilder::from_rect(r), tiny_skia::FillRule::Winding, false, tiny_skia::Transform::identity());
+        }
+        m
+    };
+    let t = tiny_skia::Transform::from_scale(sh.scale, sh.scale);
+    if sh.stroke > 0.0 {
+        let s = tiny_skia::Stroke { width: sh.stroke / sh.scale, ..Default::default() };
+        pm.stroke_path(&sh.path, &sh.paint, &s, t, mask.as_ref());
+    } else {
+        pm.fill_path(&sh.path, &sh.paint, tiny_skia::FillRule::Winding, t, mask.as_ref());
+    }
+}
+
 pub fn replay(cmds: &[GCmd], pm: &mut tiny_skia::Pixmap) {
     let (pw, ph) = (pm.width() as i32, pm.height() as i32);
-    let data = pm.data_mut();
     let over = |data: &mut [u8], i: usize, c: [f32; 4], k: f32| {
         let a = c[3] * k;
         let inv = 1.0 - a;
@@ -151,7 +205,13 @@ pub fn replay(cmds: &[GCmd], pm: &mut tiny_skia::Pixmap) {
         data[i + 3] = (a * 255.0 + data[i + 3] as f32 * inv) as u8;
     };
     for c in cmds {
+        if let GCmd::Shape(sh) = c {
+            paint_shape(pm, sh);
+            continue;
+        }
+        let data = pm.data_mut();
         match c {
+            GCmd::Shape(_) => {}
             GCmd::Rect { r, color } => {
                 for y in r[1].max(0)..r[3].min(ph) {
                     for x in r[0].max(0)..r[2].min(pw) {
@@ -428,7 +488,9 @@ mod tests {
             scene(&mut g, &f);
             let cmds = g.take_gpu();
             assert!(cmds.iter().any(|c| matches!(c, GCmd::Glyph { .. })));
-            assert!(cmds.iter().any(|c| matches!(c, GCmd::Image { .. })));
+            // Shapes go as shapes now (the GPU draws them); the rest as pictures.
+            assert!(cmds.iter().any(|c| matches!(c, GCmd::Image { .. } | GCmd::Shape(_))));
+            assert!(cmds.iter().any(|c| matches!(c, GCmd::Shape(_))), "the rounded shapes are listed as shapes");
             assert!(g.data().iter().all(|&b| b == 0), "the canvas stays clear");
             let mut out = tiny_skia::Pixmap::new(cpu.px_width(), cpu.px_height()).unwrap();
             replay(&cmds, &mut out);

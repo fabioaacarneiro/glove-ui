@@ -310,6 +310,43 @@ pub fn bench(w: i32, h: i32, cmds: &[GCmd], rounds: u32) -> Option<(std::time::D
     }
 }
 
+/// `cmds` drawn once by the GPU (off screen) against the same list played on the CPU: the
+/// worst difference of a channel and how many pixels differ by more than 24. With
+/// `GLOVE_SHAPE_DUMP=dir`, both pictures are saved there (`gpu.png`, `cpu.png`, the last).
+#[doc(hidden)]
+pub fn bench_diff(w: i32, h: i32, cmds: &[GCmd]) -> Option<(i32, usize)> {
+    unsafe {
+        let mut g = Gpu::open_on(0x31DD, std::ptr::null_mut(), 0x0001)?;
+        let attrs = [0x3057, w, 0x3056, h, EGL_NONE];
+        let surf = (g.egl.eglCreatePbufferSurface)(g.dpy, g.cfg, attrs.as_ptr());
+        if surf.is_null() {
+            return None;
+        }
+        g.paint_on(surf, w, h, cmds, true, None);
+        g.painter.finish();
+        let px = g.painter.read(w, h);
+        let mut cpu = glove_paint::Pixmap::new(w as u32, h as u32)?;
+        glove_paint::gpu::replay(cmds, &mut cpu);
+        let stride = (w * 4) as usize;
+        let mut gpu = glove_paint::Pixmap::new(w as u32, h as u32)?;
+        for y in 0..h as usize {
+            gpu.data_mut()[y * stride..][..stride].copy_from_slice(&px[(h as usize - 1 - y) * stride..][..stride]);
+        }
+        let (mut worst, mut many) = (0, 0);
+        for (a, b) in gpu.data().chunks(4).zip(cpu.data().chunks(4)) {
+            let d = a.iter().zip(b).map(|(a, b)| (*a as i32 - *b as i32).abs()).max().unwrap_or(0);
+            worst = worst.max(d);
+            many += (d > 24) as usize;
+        }
+        if let Some(dir) = std::env::var_os("GLOVE_SHAPE_DUMP") {
+            let dir = std::path::PathBuf::from(dir);
+            let _ = gpu.save_png(dir.join("gpu.png"));
+            let _ = cpu.save_png(dir.join("cpu.png"));
+        }
+        Some((worst, many))
+    }
+}
+
 /// The name of the GPU (off screen), for the audit.
 #[doc(hidden)]
 pub fn renderer() -> String {
