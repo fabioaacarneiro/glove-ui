@@ -68,6 +68,10 @@ pub struct ShapeCmd {
     pub path: tiny_skia::Path,
     pub paint: tiny_skia::Paint<'static>,
     pub scale: f32,
+    /// A free shape given as quads (four corners each, pixels: top-left, top-right,
+    /// bottom-left, bottom-right) that the GPU fills whole with `fill` (no smoothed edge);
+    /// `rect` is then only its bounds. The CPU paints `path`.
+    pub mesh: Option<Rc<Vec<[f32; 8]>>>,
 }
 
 pub enum GCmd {
@@ -492,7 +496,7 @@ mod tests {
         Some(c)
     }
 
-    /// The screen savers go to the GPU as shapes and letters, no picture painted on the CPU.
+    /// The screen savers go to the GPU as shapes, meshes and letters: nothing painted on the CPU.
     #[test]
     fn savers_are_shapes() {
         let Some(f) = crate::Fonts::load_system() else { return };
@@ -504,6 +508,7 @@ mod tests {
             let images: usize = cmds.iter().filter_map(|c| match c { GCmd::Image { w, h, .. } => Some((*w * *h) as usize), _ => None }).sum();
             eprintln!("{kind}: {} commands, {images} pixels painted on the CPU", cmds.len());
             assert!(cmds.iter().any(|c| matches!(c, GCmd::Shape(_) | GCmd::Rect { .. } | GCmd::Glyph { .. })), "{kind}");
+            assert_eq!(images, 0, "{kind}: nothing painted on the CPU");
         }
     }
 

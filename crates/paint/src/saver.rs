@@ -4,7 +4,6 @@
 
 use crate::draw::*;
 use crate::font::Fonts;
-use tiny_skia::PathBuilder;
 
 /// (id, nome) na ordem do painel.
 pub const SAVERS: [(&str, &str); 5] = [("aurora", "Aurora"), ("stars", "Estrelas"), ("bubbles", "Bolhas"), ("waves", "Ondas"), ("clock", "Relógio")];
@@ -103,14 +102,17 @@ fn waves(c: &mut Canvas, w: f32, h: f32, t: f32) {
         let y0 = h * (0.3 + k as f32 * 0.14);
         let bend = 0.18 * (t * (0.12 + k as f32 * 0.03) + k as f32).sin();
         let th = h * (0.06 + 0.04 * rnd(k, 1));
-        let mut pb = PathBuilder::new();
-        pb.move_to(-w * 0.1, y0);
-        pb.cubic_to(w * 0.3, y0 - h * bend, w * 0.65, y0 + h * bend, w * 1.1, y0 - h * bend * 0.5);
-        pb.line_to(w * 1.1, y0 - h * bend * 0.5 + th);
-        pb.cubic_to(w * 0.65, y0 + h * bend + th * 1.6, w * 0.3, y0 - h * bend + th * 0.4, -w * 0.1, y0 + th);
-        pb.close();
+        // The two edges of the band, as points along x (the GPU fills the quads between them).
+        let cubic = |p0: (f32, f32), p1: (f32, f32), p2: (f32, f32), p3: (f32, f32), t: f32| {
+            let u = 1.0 - t;
+            let (a, b, c2, d) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
+            (a * p0.0 + b * p1.0 + c2 * p2.0 + d * p3.0, a * p0.1 + b * p1.1 + c2 * p2.1 + d * p3.1)
+        };
+        const N: usize = 48;
+        let top: Vec<(f32, f32)> = (0..=N).map(|i| cubic((-w * 0.1, y0), (w * 0.3, y0 - h * bend), (w * 0.65, y0 + h * bend), (w * 1.1, y0 - h * bend * 0.5), i as f32 / N as f32)).collect();
+        let bottom: Vec<(f32, f32)> = (0..=N).map(|i| cubic((-w * 0.1, y0 + th), (w * 0.3, y0 - h * bend + th * 0.4), (w * 0.65, y0 + h * bend + th * 1.6), (w * 1.1, y0 - h * bend * 0.5 + th), i as f32 / N as f32)).collect();
         let a = 0.12 + 0.06 * (t * 0.5 + k as f32).sin().abs();
-        c.fill(pb.finish(), &vgrad(y0 - h * 0.2, y0 + h * 0.25, &[(0.0, with_alpha(light, 0.0)), (0.5, with_alpha(light, a)), (1.0, with_alpha(light, 0.0))]));
+        c.fill_strip(&top, &bottom, None, &vgrad(y0 - h * 0.2, y0 + h * 0.25, &[(0.0, with_alpha(light, 0.0)), (0.5, with_alpha(light, a)), (1.0, with_alpha(light, 0.0))]));
     }
 }
 

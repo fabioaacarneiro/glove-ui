@@ -132,17 +132,18 @@ void main() { gl_FragColor = v_mode > 0.5 ? texture2D(u_img, v_uv) : v_color * t
 // Shapes (rounded rectangles and ovals, `GCmd::Shape`): each pixel takes the distance to
 // the edge (smooth over one pixel) and its color, solid or from a linear or radial gradient
 // (stops mixed unpremultiplied, as tiny-skia does). The positions go in pixels.
-const SHAPE_VS: &str = "attribute vec2 a_pos;
+const SHAPE_VS: &str = "attribute vec2 a_pos; attribute vec2 a_uv;
 uniform vec2 u_size; uniform float u_flip;
-varying highp vec2 v_p;
-void main() { v_p = a_pos;
+varying highp vec2 v_p; varying highp vec2 v_e;
+void main() { v_p = a_pos; v_e = a_uv;
   gl_Position = vec4(a_pos.x / u_size.x * 2.0 - 1.0, (1.0 - a_pos.y / u_size.y * 2.0) * u_flip, 0.0, 1.0); }\0";
 const SHAPE_FS: &str = "#ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;
 #else
 precision mediump float;
 #endif
-varying highp vec2 v_p;
+varying highp vec2 v_p; varying highp vec2 v_e;
+uniform float u_mesh;
 uniform vec4 u_rect; uniform vec4 u_rad; uniform float u_oval; uniform float u_stroke;
 uniform float u_kind; uniform vec4 u_color; uniform vec4 u_geom; uniform float u_n;
 uniform float u_pos[8]; uniform vec4 u_col[8];
@@ -178,6 +179,8 @@ void main() {
   float d = u_oval > 0.5 ? sd_oval(q, b) : sd_rrect(q, b, u_rad);
   if (u_stroke > 0.0) d = abs(d) - u_stroke * 0.5;
   float cov = clamp(0.5 - d, 0.0, 1.0);
+  // A mesh (a band between two lines): the distances below its top and above its bottom.
+  if (u_mesh > 0.5) cov = clamp(v_e.x + 0.5, 0.0, 1.0) * clamp(v_e.y + 0.5, 0.0, 1.0);
   vec4 col = u_color;
   if (u_kind > 0.5) {
     float t;
@@ -192,6 +195,53 @@ void main() {
   }
   gl_FragColor = col * cov;
 }\0";
+
+// Blur (the lock and login backgrounds, the Launchpad's): a full quad (positions in -1..1)
+// reading a texture. Mode 0 halves it (four smoothed reads, a 4×4 box); 1 and 2 are the
+// gaussian across and down (`u_sigma` in pixels), the second one darkened by `u_dim`.
+const BLUR_VS: &str = "attribute vec2 a_pos;
+varying highp vec2 v_uv;
+void main() { v_uv = a_pos * 0.5 + 0.5; gl_Position = vec4(a_pos, 0.0, 1.0); }\0";
+const BLUR_FS: &str = "#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+varying highp vec2 v_uv;
+uniform sampler2D u_img; uniform vec2 u_texel; uniform float u_mode; uniform float u_sigma; uniform float u_dim;
+void main() {
+  vec4 c;
+  if (u_mode < 0.5) {
+    vec2 o = u_texel;
+    c = (texture2D(u_img, v_uv + vec2(-o.x, -o.y)) + texture2D(u_img, v_uv + vec2(o.x, -o.y))
+       + texture2D(u_img, v_uv + vec2(-o.x, o.y)) + texture2D(u_img, v_uv + vec2(o.x, o.y))) * 0.25;
+  } else {
+    vec2 d = u_mode < 1.5 ? vec2(u_texel.x, 0.0) : vec2(0.0, u_texel.y);
+    float s2 = 2.0 * u_sigma * u_sigma;
+    vec4 sum = vec4(0.0);
+    float tw = 0.0;
+    for (int i = -24; i <= 24; i++) {
+      float f = float(i);
+      float w = exp(-f * f / s2);
+      sum += texture2D(u_img, v_uv + d * f) * w;
+      tw += w;
+    }
+    c = sum / tw;
+    if (u_mode > 1.5) c.rgb *= 1.0 - u_dim;
+  }
+  gl_FragColor = c;
+}\0";
+
+/// One step of a blur made by the GPU (`Painter::blur_pass`).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum BlurStep {
+    /// Half the size (or less): four smoothed reads.
+    Down,
+    /// The gaussian across, `sigma` pixels.
+    Across(f32),
+    /// The gaussian down, `sigma` pixels, darkened by `dim` (0 to 1).
+    Down2(f32, f32),
+}
 
 /// One corner of a quad: position and texture (pixels), color (premultiplied) and mode.
 #[repr(C)]
@@ -239,7 +289,9 @@ pub struct Painter {
     prog: Option<(u32, i32, i32, u32, u32)>,
     /// The program of shapes and its uniforms (see `SHAPE_UNIFORMS`); `Some(None)`: it did
     /// not compile (shapes are then painted on the CPU, as pictures).
-    shape: Option<Option<(u32, [i32; 12])>>,
+    shape: Option<Option<(u32, [i32; 13])>>,
+    /// The program of blurs and its uniforms (texel, mode, sigma, dim, picture).
+    blur: Option<Option<(u32, [i32; 5])>>,
     u_flip: i32,
     atlas: Option<Atlas>,
     image_tex: u32,
@@ -297,7 +349,7 @@ impl Painter {
             let load_binary = lib.get::<*const c_void>(b"glProgramBinary\0").ok().map(|s| *s).filter(|p| !p.is_null());
             let binary = get_binary.zip(load_binary).map(|(g, l)| (std::mem::transmute::<*const c_void, GetBinary>(g), std::mem::transmute::<*const c_void, LoadBinary>(l)));
             let gl = Gles::load(&lib, extra)?;
-            Some(Self { _lib: lib, gl, bind_sampler, divisor, binary, prog: None, shape: None, u_flip: -1, atlas: None, image_tex: 0, max_tex: 2048, verts: Vec::new(), page: Vec::new(), page_w: 0, page_h: 0, shelf: (0, 0, 0), reject_software: false, cached: HashMap::new(), cached_bytes: 0, tick: 0 })
+            Some(Self { _lib: lib, gl, bind_sampler, divisor, binary, prog: None, shape: None, blur: None, u_flip: -1, atlas: None, image_tex: 0, max_tex: 2048, verts: Vec::new(), page: Vec::new(), page_w: 0, page_h: 0, shelf: (0, 0, 0), reject_software: false, cached: HashMap::new(), cached_bytes: 0, tick: 0 })
         }
     }
 
@@ -818,7 +870,7 @@ impl Painter {
     }
 
     /// The program of shapes, compiled the first time.
-    unsafe fn shape_program(&mut self) -> Option<(u32, [i32; 12])> {
+    unsafe fn shape_program(&mut self) -> Option<(u32, [i32; 13])> {
         if let Some(p) = self.shape {
             return p;
         }
@@ -839,6 +891,7 @@ impl Painter {
                     (gl.glAttachShader)(prog, vs);
                     (gl.glAttachShader)(prog, fs);
                     (gl.glBindAttribLocation)(prog, 0, c"a_pos".as_ptr());
+                    (gl.glBindAttribLocation)(prog, 1, c"a_uv".as_ptr());
                     (gl.glLinkProgram)(prog);
                     (gl.glDeleteShader)(vs);
                     (gl.glDeleteShader)(fs);
@@ -848,8 +901,8 @@ impl Painter {
                         (gl.glDeleteProgram)(prog);
                         None
                     } else {
-                        let names = [c"u_size", c"u_flip", c"u_rect", c"u_rad", c"u_oval", c"u_stroke", c"u_kind", c"u_color", c"u_geom", c"u_n", c"u_pos", c"u_col"];
-                        let mut loc = [0i32; 12];
+                        let names = [c"u_size", c"u_flip", c"u_rect", c"u_rad", c"u_oval", c"u_stroke", c"u_kind", c"u_color", c"u_geom", c"u_n", c"u_pos", c"u_col", c"u_mesh"];
+                        let mut loc = [0i32; 13];
                         for (l, n) in loc.iter_mut().zip(names) {
                             *l = (gl.glGetUniformLocation)(prog, n.as_ptr());
                         }
@@ -885,9 +938,15 @@ impl Painter {
             (gl.glUseProgram)(sp);
             (gl.glUniform2f)(loc[0], w as f32, h as f32);
             (gl.glUniform1f)(loc[1], if flip { -1.0 } else { 1.0 });
-            (gl.glUniform4f)(loc[2], sh.rect[0], sh.rect[1], sh.rect[2], sh.rect[3]);
+            // A mesh: the "shape" covers everything (each pixel inside the quads is whole).
+            if sh.mesh.is_some() {
+                (gl.glUniform4f)(loc[2], -1.0e6, -1.0e6, 1.0e6, 1.0e6);
+            } else {
+                (gl.glUniform4f)(loc[2], sh.rect[0], sh.rect[1], sh.rect[2], sh.rect[3]);
+            }
             (gl.glUniform4f)(loc[3], sh.radii[0], sh.radii[1], sh.radii[2], sh.radii[3]);
             (gl.glUniform1f)(loc[4], if sh.oval { 1.0 } else { 0.0 });
+            (gl.glUniform1f)(loc[12], if sh.mesh.is_some() { 1.0 } else { 0.0 });
             (gl.glUniform1f)(loc[5], sh.stroke);
             let (kind, color, geom, stops): (f32, [f32; 4], [f32; 4], &[(f32, [f32; 4])]) = match &sh.fill {
                 crate::gpu::GFill::Solid(c) => (0.0, *c, [0.0; 4], &[]),
@@ -909,14 +968,35 @@ impl Painter {
                 (gl.glUniform4fv)(loc[11], 8, col.as_ptr());
             }
             let mut v = Vec::with_capacity(4);
-            Self::quad(&mut v, r, [0.0; 4], [0.0; 4], 0);
+            let mut n = 6;
+            if let Some(m) = &sh.mesh {
+                // The quads as they are, cropped by the scissor.
+                v.clear();
+                // Each quad one pixel taller at both edges (the smoothed fringe), with the
+                // distances (below the top, above the bottom) that make the coverage.
+                for q in m.iter().take(QUADS) {
+                    let (ta, tb, ba, bb) = (q[1], q[3], q[5], q[7]);
+                    let (ha, hb) = (ba - ta, bb - tb);
+                    for (x, y, e0, e1) in [(q[0], ta - 1.0, -1.0, ha + 1.0), (q[2], tb - 1.0, -1.0, hb + 1.0), (q[4], ba + 1.0, ha + 1.0, -1.0), (q[6], bb + 1.0, hb + 1.0, -1.0)] {
+                        v.push(Vert { x, y, u: e0, v: e1, color: [0; 4], mode: [0; 4] });
+                    }
+                }
+                n = (v.len() / 4 * 6) as i32;
+                let c = [sh.clip[0].max(0), sh.clip[1].max(0), sh.clip[2].min(w), sh.clip[3].min(h)];
+                (gl.glEnable)(GL_SCISSOR_TEST);
+                let y = if flip { c[1] } else { h - c[3] };
+                (gl.glScissor)(c[0], y, (c[2] - c[0]).max(0), (c[3] - c[1]).max(0));
+            } else {
+                Self::quad(&mut v, r, [0.0; 4], [0.0; 4], 0);
+            }
             (gl.glBindBuffer)(GL_ARRAY_BUFFER, vbo);
             (gl.glBufferData)(GL_ARRAY_BUFFER, std::mem::size_of_val(v.as_slice()) as isize, v.as_ptr() as *const c_void, GL_STREAM_DRAW);
             for (i, n, ty, norm, off) in [(0u32, 2, GL_FLOAT, 0u8, 0usize), (1, 2, GL_FLOAT, 0, 8), (2, 4, GL_UNSIGNED_BYTE, 1, 16), (3, 1, GL_UNSIGNED_BYTE, 0, 20)] {
                 (gl.glEnableVertexAttribArray)(i);
                 (gl.glVertexAttribPointer)(i, n, ty, norm, std::mem::size_of::<Vert>() as i32, off as *const c_void);
             }
-            (gl.glDrawElements)(GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, std::ptr::null());
+            (gl.glDrawElements)(GL_TRIANGLES, n, GL_UNSIGNED_SHORT, std::ptr::null());
+            (gl.glDisable)(GL_SCISSOR_TEST);
         }
         true
     }
@@ -942,6 +1022,7 @@ impl Painter {
             path: sh.path.clone().transform(tiny_skia::Transform::from_translate(-x0 as f32 / sh.scale, -y0 as f32 / sh.scale)).unwrap_or_else(|| sh.path.clone()),
             paint: sh.paint.clone(),
             scale: sh.scale,
+            mesh: None,
         };
         crate::gpu::replay(&[GCmd::Shape(Box::new(moved))], &mut pm);
         let cmd = GCmd::Image { x: x0, y: y0, w: (x1 - x0) as u32, h: (y1 - y0) as u32, data: pm.data().to_vec() };
@@ -951,6 +1032,111 @@ impl Painter {
             self.draw(w, h, std::slice::from_ref(&cmd), false, flip);
         }
         self.page_w = page_w;
+    }
+
+    /// One step of a blur: reads the texture `src` (`sw`×`sh` pixels, smoothed) and writes
+    /// the whole bound framebuffer (`dw`×`dh`), replacing what is there. `false`: it cannot
+    /// (no program).
+    ///
+    /// # Safety
+    /// A GL context has to be current, the same one each time; `src` has to be a texture of it.
+    pub unsafe fn blur_pass(&mut self, src: u32, sw: i32, sh: i32, dw: i32, dh: i32, step: BlurStep) -> bool {
+        unsafe {
+            {
+                let gl = &self.gl;
+                (gl.glBindBuffer)(0x88EC, 0);
+                if let Some(d) = self.divisor {
+                    for i in 0..4 {
+                        d(i, 0);
+                    }
+                }
+                while (gl.glGetError)() != 0 {}
+            }
+            if !self.setup() {
+                return false;
+            }
+            let Some((_, _, _, vbo, ibo)) = self.prog else { return false };
+            let prog = match self.blur {
+                Some(p) => p,
+                None => {
+                    let gl = &self.gl;
+                    let shader = |kind: u32, src: &str| {
+                        let s = (gl.glCreateShader)(kind);
+                        let p = src.as_ptr() as *const c_char;
+                        (gl.glShaderSource)(s, 1, &p, std::ptr::null());
+                        (gl.glCompileShader)(s);
+                        let mut ok = 0;
+                        (gl.glGetShaderiv)(s, GL_COMPILE_STATUS, &mut ok);
+                        (ok != 0).then_some(s)
+                    };
+                    let made = match (shader(GL_VERTEX_SHADER, BLUR_VS), shader(GL_FRAGMENT_SHADER, BLUR_FS)) {
+                        (Some(vs), Some(fs)) => {
+                            let prog = (gl.glCreateProgram)();
+                            (gl.glAttachShader)(prog, vs);
+                            (gl.glAttachShader)(prog, fs);
+                            (gl.glBindAttribLocation)(prog, 0, c"a_pos".as_ptr());
+                            (gl.glLinkProgram)(prog);
+                            (gl.glDeleteShader)(vs);
+                            (gl.glDeleteShader)(fs);
+                            let mut ok = 0;
+                            (gl.glGetProgramiv)(prog, GL_LINK_STATUS, &mut ok);
+                            if ok == 0 {
+                                (gl.glDeleteProgram)(prog);
+                                None
+                            } else {
+                                let mut loc = [0i32; 5];
+                                for (l, n) in loc.iter_mut().zip([c"u_texel", c"u_mode", c"u_sigma", c"u_dim", c"u_img"]) {
+                                    *l = (gl.glGetUniformLocation)(prog, n.as_ptr());
+                                }
+                                Some((prog, loc))
+                            }
+                        }
+                        _ => None,
+                    };
+                    if made.is_none() {
+                        eprintln!("glove: the program of blurs did not compile");
+                    }
+                    self.blur = Some(made);
+                    made
+                }
+            };
+            let Some((bp, loc)) = prog else { return false };
+            let gl = &self.gl;
+            (gl.glUseProgram)(bp);
+            (gl.glDisable)(GL_BLEND);
+            (gl.glDisable)(GL_SCISSOR_TEST);
+            (gl.glViewport)(0, 0, dw, dh);
+            if let Some(bs) = self.bind_sampler {
+                bs(0, 0);
+            }
+            (gl.glActiveTexture)(GL_TEXTURE0);
+            (gl.glBindTexture)(GL_TEXTURE_2D, src);
+            for (k, v) in [(GL_TEXTURE_MIN_FILTER, GL_LINEAR), (GL_TEXTURE_MAG_FILTER, GL_LINEAR), (GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE), (GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)] {
+                (gl.glTexParameteri)(GL_TEXTURE_2D, k, v);
+            }
+            (gl.glUniform1i)(loc[4], 0);
+            (gl.glUniform2f)(loc[0], 1.0 / sw.max(1) as f32, 1.0 / sh.max(1) as f32);
+            let (mode, sigma, dim) = match step {
+                BlurStep::Down => (0.0, 1.0, 0.0),
+                BlurStep::Across(s) => (1.0, s, 0.0),
+                BlurStep::Down2(s, d) => (2.0, s, d),
+            };
+            (gl.glUniform1f)(loc[1], mode);
+            (gl.glUniform1f)(loc[2], sigma.clamp(0.3, 8.0));
+            (gl.glUniform1f)(loc[3], dim);
+            let mut v = Vec::with_capacity(4);
+            Self::quad(&mut v, [-1.0, -1.0, 1.0, 1.0], [0.0; 4], [0.0; 4], 0);
+            (gl.glBindBuffer)(GL_ARRAY_BUFFER, vbo);
+            (gl.glBindBuffer)(GL_ELEMENT_ARRAY_BUFFER, ibo);
+            (gl.glBufferData)(GL_ARRAY_BUFFER, std::mem::size_of_val(v.as_slice()) as isize, v.as_ptr() as *const c_void, GL_STREAM_DRAW);
+            for (i, n, ty, norm, off) in [(0u32, 2, GL_FLOAT, 0u8, 0usize), (1, 2, GL_FLOAT, 0, 8), (2, 4, GL_UNSIGNED_BYTE, 1, 16), (3, 1, GL_UNSIGNED_BYTE, 0, 20)] {
+                (gl.glEnableVertexAttribArray)(i);
+                (gl.glVertexAttribPointer)(i, n, ty, norm, std::mem::size_of::<Vert>() as i32, off as *const c_void);
+            }
+            (gl.glDrawElements)(GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, std::ptr::null());
+            (gl.glEnable)(GL_BLEND);
+            true
+        }
     }
 
     /// Leaves the GL state as the other users of the context expect it (the compositor).

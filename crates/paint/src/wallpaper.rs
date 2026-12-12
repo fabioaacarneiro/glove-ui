@@ -181,7 +181,7 @@ pub fn pending(style: &str) -> bool {
 
 /// `w` e `h` são lógicos; o resultado tem a resolução física da escala.
 pub fn render(theme: &Theme, w: f32, h: f32, scale: f32) -> Option<Canvas> {
-    let mut c = Canvas::new(w, h, scale)?;
+    let mut c = new_canvas(w, h, scale)?;
     let [deep, mid, light] = theme.wallpaper;
 
     // Base: gradiente diagonal.
@@ -202,21 +202,58 @@ pub fn render(theme: &Theme, w: f32, h: f32, scale: f32) -> Option<Canvas> {
         pb.line_to(w * 1.1, y0 - h * bend * 0.5 + t);
         pb.cubic_to(w * 0.65, y0 + h * bend + t * 1.6, w * 0.3, y0 - h * bend + t * 0.4, -w * 0.1, y0 + t);
         pb.close();
-        c.fill(
-            pb.finish(),
-            // Degradê pela altura real da faixa (com curva negativa, os limites se
-            // invertiam e o degradê virava uma emenda dura).
-            &vgrad(
-                y0 - h * bend.abs(),
-                y0 + h * bend.abs() + t * 1.6,
-                &[(0.0, with_alpha(light, 0.0)), (0.5, with_alpha(light, alpha)), (1.0, with_alpha(light, 0.0))],
-            ),
-        );
+        // Degradê pela altura real da faixa (com curva negativa, os limites se
+        // invertiam e o degradê virava uma emenda dura).
+        let paint = vgrad(y0 - h * bend.abs(), y0 + h * bend.abs() + t * 1.6, &[(0.0, with_alpha(light, 0.0)), (0.5, with_alpha(light, alpha)), (1.0, with_alpha(light, 0.0))]);
+        if c.gpu_on() {
+            // For the GPU: the two edges as points along x (both curves share their x).
+            let n = 96;
+            let top: Vec<(f32, f32)> = (0..=n).map(|i| cubic_at((-w * 0.1, y0), (w * 0.3, y0 - h * bend), (w * 0.65, y0 + h * bend), (w * 1.1, y0 - h * bend * 0.5), i as f32 / n as f32)).collect();
+            let bottom: Vec<(f32, f32)> = (0..=n).map(|i| cubic_at((-w * 0.1, y0 + t), (w * 0.3, y0 - h * bend + t * 0.4), (w * 0.65, y0 + h * bend + t * 1.6), (w * 1.1, y0 - h * bend * 0.5 + t), i as f32 / n as f32)).collect();
+            c.fill_strip(&top, &bottom, pb.finish(), &paint);
+        } else {
+            c.fill(pb.finish(), &paint);
+        }
     }
 
     // Vinheta escura nas bordas.
     c.fill_rect(0.0, 0.0, w, h, &radial(w * 0.5, h * 0.45, w.max(h) * 0.8, &[(0.6, with_alpha(deep, 0.0)), (1.0, with_alpha(deep, 0.6))]));
     Some(c)
+}
+
+/// A point of a cubic curve (`t` from 0 to 1).
+pub fn cubic_at(p0: (f32, f32), p1: (f32, f32), p2: (f32, f32), p3: (f32, f32), t: f32) -> (f32, f32) {
+    let u = 1.0 - t;
+    let (a, b, c, d) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
+    (a * p0.0 + b * p1.0 + c * p2.0 + d * p3.0, a * p0.1 + b * p1.1 + c * p2.1 + d * p3.1)
+}
+
+thread_local! {
+    /// The drawn wallpapers are recorded for the GPU (`render_part_gpu`).
+    static RECORD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The canvas of a drawn wallpaper: recorded for the GPU inside `render_part_gpu`.
+fn new_canvas(w: f32, h: f32, scale: f32) -> Option<Canvas> {
+    if RECORD.with(|r| r.get()) {
+        crate::chrome::gpu_canvas(w, h, scale)
+    } else {
+        Canvas::new(w, h, scale)
+    }
+}
+
+/// A wallpaper drawn by code ("waves", "aurora", "plain", a color) recorded for the GPU
+/// (with the GPU pieces on): nothing painted on the CPU. `None` for pictures and videos
+/// (`render_part` places them).
+pub fn render_part_gpu(theme: &Theme, style: &str, w: f32, h: f32, scale: f32) -> Option<Canvas> {
+    let drawn = matches!(style, "aurora" | "plain" | "waves" | "") || style.starts_with("color:");
+    if !drawn || !crate::chrome::chrome_gpu() {
+        return None;
+    }
+    RECORD.with(|r| r.set(true));
+    let c = render_part(theme, style, w, h, scale, Fit::Fill, None);
+    RECORD.with(|r| r.set(false));
+    c.filter(|c| c.gpu_on())
 }
 
 /// Como a imagem ocupa a tela.
@@ -378,20 +415,20 @@ pub fn parse_color(style: &str) -> Option<(u8, u8, u8)> {
 
 fn solid_color(style: &str, w: f32, h: f32, scale: f32) -> Option<Canvas> {
     let (r, g, b) = parse_color(style)?;
-    let mut c = Canvas::new(w, h, scale)?;
+    let mut c = new_canvas(w, h, scale)?;
     c.fill_rect(0.0, 0.0, w, h, &solid(rgba(r, g, b, 255)));
     Some(c)
 }
 
 fn plain(theme: &Theme, w: f32, h: f32, scale: f32) -> Option<Canvas> {
-    let mut c = Canvas::new(w, h, scale)?;
+    let mut c = new_canvas(w, h, scale)?;
     let [deep, mid, _] = theme.wallpaper;
     c.fill_rect(0.0, 0.0, w, h, &vgrad(0.0, h, &[(0.0, mid), (1.0, deep)]));
     Some(c)
 }
 
 fn aurora(theme: &Theme, w: f32, h: f32, scale: f32) -> Option<Canvas> {
-    let mut c = Canvas::new(w, h, scale)?;
+    let mut c = new_canvas(w, h, scale)?;
     let [deep, mid, light] = theme.wallpaper;
     c.fill_rect(0.0, 0.0, w, h, &vgrad(0.0, h, &[(0.0, deep), (1.0, mid)]));
     let m = w.max(h);

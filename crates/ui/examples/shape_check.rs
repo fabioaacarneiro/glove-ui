@@ -21,6 +21,13 @@ fn main() {
                 ("clock_face", Box::new(|| widgets::clock_face(&f, "Sao Paulo", scale))),
                 ("osd", Box::new(|| chrome::osd(chrome::OsdKind::Volume, 0.6, false, 1.0, scale))),
                 ("dock_label", Box::new(|| chrome::dock_label(&f, "Arquivos", scale))),
+                ("wall_waves", Box::new(|| glove_ui::paint::wallpaper::render_part_gpu(&theme, "waves", 400.0, 250.0, scale))),
+                ("wall_aurora", Box::new(|| glove_ui::paint::wallpaper::render_part_gpu(&theme, "aurora", 400.0, 250.0, scale))),
+                ("saver_waves", Box::new(|| {
+                    let mut c = chrome::gpu_canvas(400.0, 250.0, scale)?;
+                    glove_ui::paint::saver::draw(&mut c, &f, "waves", 400.0, 250.0, 7.5, ("10:42", "sexta"));
+                    Some(c)
+                })),
             ];
             let only = std::env::var("GLOVE_SHAPE_ONLY").ok();
             for (name, make) in &pieces {

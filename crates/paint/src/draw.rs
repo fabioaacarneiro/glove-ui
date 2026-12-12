@@ -968,9 +968,69 @@ impl Canvas {
                 path: p.clone(),
                 paint: owned,
                 scale: k,
+                mesh: None,
             })));
         }
         true
+    }
+
+    /// Fills the band between two lines of points (`top` left to right, `bottom` under it at
+    /// the same x, as many points; points): in GPU mode as quads the GPU fills (smoothed
+    /// at the top and bottom), else `exact` (the band as a path; the points joined if None).
+    pub fn fill_strip(&mut self, top: &[(f32, f32)], bottom: &[(f32, f32)], exact: Option<Path>, paint: &Paint) {
+        let mut pb = PathBuilder::new();
+        let Some(&(x0, y0)) = top.first() else { return };
+        pb.move_to(x0, y0);
+        for &(x, y) in top.iter().skip(1).chain(bottom.iter().rev()) {
+            pb.line_to(x, y);
+        }
+        pb.close();
+        let Some(joined) = pb.finish() else { return };
+        let path = exact.unwrap_or(joined);
+        if self.gpu.is_some() && !self.empty && top.len() == bottom.len() && top.len() >= 2 && paint.blend_mode == tiny_skia::BlendMode::SourceOver {
+            let mapped = self.remap_paint(paint);
+            let paint = mapped.as_ref().unwrap_or(paint);
+            let k = self.scale;
+            let fill = match &paint.shader {
+                Shader::SolidColor(c) => Some(crate::gpu::GFill::Solid(crate::gpu::premul_f(*c))),
+                Shader::LinearGradient(_) => recall_linear(&paint.shader).filter(|(_, st)| st.len() <= 8).map(|(g, stops)| crate::gpu::GFill::Linear([g[0] * k, g[1] * k, g[2] * k, g[3] * k], stops.iter().map(|(t, c)| (*t, [c.red(), c.green(), c.blue(), c.alpha()])).collect())),
+                Shader::RadialGradient(_) => recall_radial(&paint.shader).filter(|(_, st)| st.len() <= 8).map(|(g, stops)| crate::gpu::GFill::Radial([g[0] * k, g[1] * k, g[2] * k, 0.0], stops.iter().map(|(t, c)| (*t, [c.red(), c.green(), c.blue(), c.alpha()])).collect())),
+                _ => None,
+            };
+            let shader: Option<Shader<'static>> = match &paint.shader {
+                Shader::SolidColor(c) => Some(Shader::SolidColor(*c)),
+                Shader::LinearGradient(g) => Some(Shader::LinearGradient(g.clone())),
+                Shader::RadialGradient(g) => Some(Shader::RadialGradient(g.clone())),
+                _ => None,
+            };
+            if let (Some(fill), Some(shader)) = (fill, shader) {
+                let b = path.bounds();
+                if !self.visible(b.left(), b.top(), b.width(), b.height()) {
+                    return;
+                }
+                let Some(clip) = self.gpu_begin() else { return };
+                let mut owned = Paint::default();
+                owned.shader = shader;
+                owned.anti_alias = paint.anti_alias;
+                let quads: Vec<[f32; 8]> = top.windows(2).zip(bottom.windows(2)).map(|(t, b)| [t[0].0 * k, t[0].1 * k, t[1].0 * k, t[1].1 * k, b[0].0 * k, b[0].1 * k, b[1].0 * k, b[1].1 * k]).collect();
+                if let Some(g) = &mut self.gpu {
+                    g.cmds.push(crate::gpu::GCmd::Shape(Box::new(crate::gpu::ShapeCmd {
+                        rect: [b.left() * k, b.top() * k, b.right() * k, b.bottom() * k],
+                        radii: [0.0; 4],
+                        oval: false,
+                        stroke: 0.0,
+                        fill,
+                        clip,
+                        path,
+                        paint: owned,
+                        scale: k,
+                        mesh: Some(std::rc::Rc::new(quads)),
+                    })));
+                }
+                return;
+            }
+        }
+        self.fill(Some(path), paint);
     }
 
     /// GPU mode: a rectangle of one color in pixels (cropped). `true` = listed.
