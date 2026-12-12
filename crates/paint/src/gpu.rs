@@ -351,20 +351,41 @@ mod tests {
         }
     }
 
-    /// A piece recorded for the GPU drawn inside another canvas (the title of Force Quit)
-    /// still shows.
+    /// The pieces of the compositor recorded for the GPU (Force Quit with its title inside,
+    /// the Dock, Exposé, the switchers, the volume notice, the dashboard widgets), played
+    /// back, give the same pixels as painted on the CPU, in light and dark themes.
     #[test]
-    fn gpu_piece_inside_canvas() {
-        use crate::chrome::{force_quit_panel, set_chrome_gpu};
+    fn compositor_pieces_match_cpu() {
+        use crate::chrome::*;
         let Some(f) = crate::Fonts::load_system() else { return };
-        let theme = crate::Theme::new(crate::Variant::from_config(""));
-        set_chrome_gpu(false);
-        let cpu = force_quit_panel(&f, &theme, &[], None, None, None, false, 1.0).unwrap();
-        set_chrome_gpu(true);
-        let g = force_quit_panel(&f, &theme, &[], None, None, None, false, 1.0).unwrap();
-        set_chrome_gpu(false);
-        let worst = cpu.data().iter().zip(g.data()).map(|(a, b)| (*a as i32 - *b as i32).abs()).max().unwrap();
-        assert!(worst <= 4, "differs by {worst}");
+        for variant in ["light", "modern-dark"] {
+            let theme = crate::Theme::new(crate::Variant::from_config(variant));
+            for scale in [1.0f32, 1.25] {
+                let pieces: Vec<(&str, Box<dyn Fn() -> Option<Canvas>>)> = vec![
+                    ("force_quit", Box::new(|| force_quit_panel(&f, &theme, &[], None, None, None, false, scale))),
+                    ("dock_label", Box::new(|| dock_label(&f, "Arquivos", scale))),
+                    ("dock_indicator", Box::new(|| dock_indicator(DockSide::Bottom, scale))),
+                    ("expose_label", Box::new(|| expose_label(&f, "Editor de Texto", scale))),
+                    ("osd", Box::new(|| osd(OsdKind::Volume, 0.6, false, 1.0, scale))),
+                    ("ending_spinner", Box::new(|| ending_spinner(&theme, 0.3, scale))),
+                    ("widget_bar", Box::new(|| crate::widgets::widget_bar(&f, 600.0, scale))),
+                    ("close_button", Box::new(|| crate::widgets::close_button(scale))),
+                ];
+                for (name, make) in &pieces {
+                    set_chrome_gpu(false);
+                    let cpu = make().unwrap();
+                    set_chrome_gpu(true);
+                    let mut g = make().unwrap();
+                    set_chrome_gpu(false);
+                    assert!(g.gpu_on(), "{name} is recorded");
+                    let cmds = g.take_gpu();
+                    let mut out = tiny_skia::Pixmap::new(cpu.px_width(), cpu.px_height()).unwrap();
+                    replay(&cmds, &mut out);
+                    let worst = cpu.data().iter().zip(out.data()).map(|(a, b)| (*a as i32 - *b as i32).abs()).max().unwrap();
+                    assert!(worst <= 4, "{variant} {name} scale {scale}: differs by {worst}");
+                }
+            }
+        }
     }
 
     /// The GPU list, played back, gives the same pixels as painting on the CPU.

@@ -84,7 +84,7 @@ impl WidgetKind {
 /// Tela com a margem e a sombra do formato do widget já desenhada.
 fn base(kind: WidgetKind, radius: f32, scale: f32) -> Option<Canvas> {
     let (w, h) = kind.size();
-    let mut c = Canvas::new(w + 2.0 * M, h + 2.0 * M, scale)?;
+    let mut c = crate::chrome::gpu_canvas(w + 2.0 * M, h + 2.0 * M, scale)?;
     for (k, a) in [(7.0, 14), (4.0, 22), (2.0, 34)] {
         c.fill(rrect(M - k * 0.5, M - k * 0.2 + 3.0, w + k, h + k, radius + k * 0.5), &solid(rgba(0, 0, 0, a)));
     }
@@ -103,7 +103,7 @@ fn centered(c: &mut Canvas, f: &Fonts, t: &str, cx: f32, y: f32, px: f32, bold: 
 
 /// Botão redondo de fechar (preto com borda branca e ×).
 pub fn close_button(scale: f32) -> Option<Canvas> {
-    let mut c = Canvas::new(CLOSE, CLOSE, scale)?;
+    let mut c = crate::chrome::gpu_canvas(CLOSE, CLOSE, scale)?;
     let r = CLOSE / 2.0;
     c.fill(circle(r, r, r - 0.5), &solid(rgba(255, 255, 255, 240)));
     c.fill(circle(r, r, r - 2.5), &solid(rgba(20, 20, 22, 255)));
@@ -120,7 +120,7 @@ pub fn close_button(scale: f32) -> Option<Canvas> {
 /// Botão de abrir (+) ou fechar (×) a barra de widgets, no canto de baixo.
 pub fn bar_button(open: bool, scale: f32) -> Option<Canvas> {
     let s = 30.0;
-    let mut c = Canvas::new(s, s, scale)?;
+    let mut c = crate::chrome::gpu_canvas(s, s, scale)?;
     let r = s / 2.0;
     c.fill(circle(r, r, r - 1.0), &solid(rgba(0, 0, 0, 90)));
     c.stroke(circle(r, r, r - 2.0), &solid(rgba(255, 255, 255, 230)), 2.0);
@@ -633,7 +633,7 @@ fn kind_icon(c: &mut Canvas, f: &Fonts, k: WidgetKind, x: f32, y: f32, s: f32) {
 
 /// Barra embaixo da tela com os widgets que dá para pôr no Painel.
 pub fn widget_bar(f: &Fonts, w: f32, scale: f32) -> Option<Canvas> {
-    let mut c = Canvas::new(w, BAR_H, scale)?;
+    let mut c = crate::chrome::gpu_canvas(w, BAR_H, scale)?;
     c.fill_rect(0.0, 0.0, w, BAR_H, &vgrad(0.0, BAR_H, &[(0.0, rgba(214, 214, 218, 255)), (1.0, rgba(186, 186, 192, 255))]));
     // Trama de pontinhos.
     let mut yy = 3.0;

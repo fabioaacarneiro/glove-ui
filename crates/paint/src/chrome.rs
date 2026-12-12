@@ -148,8 +148,10 @@ pub fn set_chrome_gpu(on: bool) {
     CHROME_GPU.with(|c| c.set(on));
 }
 
-/// The canvas of a piece of the compositor: in GPU mode when the compositor asked.
-fn chrome_canvas(w: f32, h: f32, scale: f32) -> Option<Canvas> {
+/// The canvas of a piece of the compositor: in GPU mode when the compositor asked (the
+/// compositor turns the list into a texture with its GPU; `to_tex`). Not for what reads
+/// its own pixels after painting, nor for cursors.
+pub fn gpu_canvas(w: f32, h: f32, scale: f32) -> Option<Canvas> {
     let mut c = Canvas::new(w, h, scale)?;
     if CHROME_GPU.with(|g| g.get()) {
         c.start_gpu_clean();
@@ -164,7 +166,7 @@ pub fn titlebar(fonts: &Fonts, theme: &Theme, w: f32, title: &str, st: &TitleBar
     // the bar and what it touches: the canvas, its background and its bottom line go down
     // to the next whole pixel (the layout keeps `h`).
     let hb = (h * scale).ceil() / scale;
-    let mut c = chrome_canvas(w, hb, scale)?;
+    let mut c = gpu_canvas(w, hb, scale)?;
 
     match theme.variant {
         _ if theme.modern => {
@@ -321,7 +323,7 @@ pub fn menubar(fonts: &Fonts, theme: &Theme, w: f32, titles: &[String], extras: 
     let h = MENUBAR_H as f32;
     // As in `titlebar`: down to the next whole pixel.
     let hb = (h * scale).ceil() / scale;
-    let mut c = chrome_canvas(w, hb, scale)?;
+    let mut c = gpu_canvas(w, hb, scale)?;
     let claro = theme.variant == Variant::Claro;
     let modern = theme.modern;
     if modern {
@@ -558,7 +560,7 @@ fn menu_min_w(fonts: &Fonts, theme: &Theme, items: &[MenuItem], hover: Option<us
     let (w, h) = menu_content_size(fonts, items);
     let w = w.max(min_w);
     let m = MENU_SHADOW as f32;
-    let mut c = chrome_canvas(w + 2.0 * m, h + m, scale)?;
+    let mut c = gpu_canvas(w + 2.0 * m, h + m, scale)?;
 
     // Sombra forte para baixo e cantos retos, como nos menus da era (no moderno, macia e
     // com os cantos arredondados).
@@ -1009,7 +1011,7 @@ pub fn dock_scene(fonts: &Fonts, items: &[DockItem], layout: &DockLayout, hover:
 /// A prateleira de vidro do Dock, do tamanho de `DockScene::shelf`.
 pub fn dock_shelf(theme: &Theme, layout: &DockLayout, scene: &DockScene, scale: f32) -> Option<Canvas> {
     let (ox, oy, w, h) = scene.shelf;
-    let mut c = Canvas::new(w.max(1.0), h.max(1.0), scale)?;
+    let mut c = gpu_canvas(w.max(1.0), h.max(1.0), scale)?;
     let (sx, sy, sw, sh) = layout.shelf;
     let (sx, sy) = (sx - ox, sy - oy);
     let side = layout.side;
@@ -1064,7 +1066,7 @@ fn modern_separator_span(len: f32) -> (f32, f32) {
 
 /// Divisória entre os apps e o resto (comprimento = espessura da prateleira).
 pub fn dock_separator(side: DockSide, len: f32, scale: f32) -> Option<Canvas> {
-    let mut c = if side.vertical() { Canvas::new(len.max(1.0), 2.0, scale)? } else { Canvas::new(2.0, len.max(1.0), scale)? };
+    let mut c = if side.vertical() { gpu_canvas(len.max(1.0), 2.0, scale)? } else { gpu_canvas(2.0, len.max(1.0), scale)? };
     if crate::theme::modern() {
         // Modern: a faint line over 70% of the shelf, centered (not edge to edge).
         let (part, at) = modern_separator_span(len);
@@ -1090,7 +1092,7 @@ pub fn dock_separator(side: DockSide, len: f32, scale: f32) -> Option<Canvas> {
 
 /// Indicador de app aberto (10 × 7 ou 7 × 10, apontando para longe da borda).
 pub fn dock_indicator(side: DockSide, scale: f32) -> Option<Canvas> {
-    let mut c = if side.vertical() { Canvas::new(7.0, 10.0, scale)? } else { Canvas::new(10.0, 7.0, scale)? };
+    let mut c = if side.vertical() { gpu_canvas(7.0, 10.0, scale)? } else { gpu_canvas(10.0, 7.0, scale)? };
     if crate::theme::modern() {
         // Moderno: um pontinho.
         let col = if crate::theme::dark() { rgba(230, 230, 236, 230) } else { rgba(30, 30, 34, 200) };
@@ -1128,7 +1130,7 @@ pub fn dock_indicator(side: DockSide, scale: f32) -> Option<Canvas> {
 /// O nome do ícone sob o mouse, branco com contorno escuro.
 pub fn dock_label(fonts: &Fonts, text: &str, scale: f32) -> Option<Canvas> {
     let tw = fonts.measure(text, DOCK_LABEL_PX, true);
-    let mut c = Canvas::new(tw + DOCK_LABEL_PAD * 2.0 + 1.0, DOCK_LABEL_PX + DOCK_LABEL_PAD * 2.0 + 2.0, scale)?;
+    let mut c = gpu_canvas(tw + DOCK_LABEL_PAD * 2.0 + 1.0, DOCK_LABEL_PX + DOCK_LABEL_PAD * 2.0 + 2.0, scale)?;
     outlined_label(fonts, &mut c, text, DOCK_LABEL_PAD, DOCK_LABEL_PAD + DOCK_LABEL_PX, DOCK_LABEL_PX);
     Some(c)
 }
@@ -1137,7 +1139,7 @@ pub fn dock_label(fonts: &Fonts, text: &str, scale: f32) -> Option<Canvas> {
 /// Devolve o canvas e a margem (o desenho começa em (margem, margem)).
 pub fn dock_icon(fonts: &Fonts, icon: Icon, letter: Option<char>, side: f32, scale: f32) -> Option<(Canvas, f32)> {
     let pad = (side * 0.08).max(3.0);
-    let mut c = Canvas::new(side + 2.0 * pad, side + 2.0 * pad + (side * 0.035).ceil(), scale)?;
+    let mut c = gpu_canvas(side + 2.0 * pad, side + 2.0 * pad + (side * 0.035).ceil(), scale)?;
     if let Some((sh, spad)) = icon_shadow(fonts, icon, letter, side, scale) {
         c.draw_canvas(&sh, pad - spad, pad - spad + side * 0.035);
     }
@@ -1147,7 +1149,7 @@ pub fn dock_icon(fonts: &Fonts, icon: Icon, letter: Option<char>, side: f32, sca
 
 /// O Dock inteiro num canvas (as mesmas peças que o compositor junta na GPU).
 pub fn dock(fonts: &Fonts, theme: &Theme, items: &[DockItem], layout: &DockLayout, hover: Option<usize>, scale: f32) -> Option<Canvas> {
-    let mut c = Canvas::new(layout.width as f32, layout.height as f32, scale)?;
+    let mut c = gpu_canvas(layout.width as f32, layout.height as f32, scale)?;
     let scene = dock_scene(fonts, items, layout, hover);
     if let Some(sh) = dock_shelf(theme, layout, &scene, scale) {
         c.draw_canvas(&sh, scene.shelf.0, scene.shelf.1);
@@ -1284,7 +1286,7 @@ pub fn wrap_two_lines(fonts: &Fonts, text: &str, px: f32, bold: bool, max: f32) 
 #[allow(clippy::too_many_arguments)]
 pub fn desk_icon(fonts: &Fonts, theme: &Theme, style: &DeskStyle, icon: Icon, link: bool, label: &str, tag: Option<Color>, selected: bool, hot: bool, rename: Option<(&str, bool)>, page: Option<&tiny_skia::Pixmap>, scale: f32) -> Option<Canvas> {
     let (w, h) = style.cell();
-    let mut c = Canvas::new(w, h, scale)?;
+    let mut c = gpu_canvas(w, h, scale)?;
     let s = style.icon;
     let (ix, iy) = style.icon_at();
     if selected || hot {
@@ -1355,7 +1357,7 @@ pub fn desk_icon(fonts: &Fonts, theme: &Theme, style: &DeskStyle, icon: Icon, li
 
 /// Retângulo de escolher na mesa: cinza translúcido com borda clara.
 pub fn rubber_band(w: f32, h: f32, scale: f32) -> Option<Canvas> {
-    let mut c = Canvas::new(w.max(1.0), h.max(1.0), scale)?;
+    let mut c = gpu_canvas(w.max(1.0), h.max(1.0), scale)?;
     c.fill_rect(0.0, 0.0, w, h, &solid(rgba(180, 190, 210, 70)));
     c.stroke(rrect(0.5, 0.5, (w - 1.0).max(0.5), (h - 1.0).max(0.5), 0.0), &solid(rgba(235, 240, 250, 210)), 1.0);
     Some(c)
@@ -1512,7 +1514,7 @@ pub fn ending_spinner_center(w: f32, h: f32) -> (f32, f32) {
 /// Com "a aparência em todo o sistema" no Moderno: fundo liso (claro ou grafite) e a
 /// luva chapada (preta ou branca), como a abertura dos sistemas de hoje.
 pub fn ending_screen(fonts: &Fonts, theme: &Theme, w: f32, h: f32, label: &str, scale: f32) -> Option<Canvas> {
-    let mut c = Canvas::new(w, h, scale)?;
+    let mut c = gpu_canvas(w, h, scale)?;
     let modern = crate::theme::system_modern(theme);
     let (top, bot, ink) = match (modern, theme.dark) {
         (true, true) => (rgba(30, 30, 33, 255), rgba(22, 22, 25, 255), rgba(214, 214, 220, 255)),
@@ -1537,7 +1539,7 @@ pub fn ending_screen(fonts: &Fonts, theme: &Theme, w: f32, h: f32, label: &str, 
 /// (claro no fundo grafite do Moderno Escuro).
 pub fn ending_spinner(theme: &Theme, phase: f32, scale: f32) -> Option<Canvas> {
     let s = ENDING_SPINNER;
-    let mut c = Canvas::new(s, s, scale)?;
+    let mut c = gpu_canvas(s, s, scale)?;
     let cor = if crate::theme::system_modern(theme) && theme.dark { rgba(210, 210, 216, 255) } else { rgba(70, 72, 76, 255) };
     spinner(&mut c, s / 2.0, s / 2.0, s / 2.0, phase, cor);
     Some(c)
@@ -1664,7 +1666,7 @@ pub fn force_quit_panel(fonts: &Fonts, theme: &Theme, rows: &[ForceQuitRow], sel
     let l = fq_layout(fonts, rows.len(), question);
     let (w, h) = (FQ_W, l.h.ceil());
     let m = FQ_SHADOW;
-    let mut c = Canvas::new(w + 2.0 * m, h + 2.0 * m, scale)?;
+    let mut c = gpu_canvas(w + 2.0 * m, h + 2.0 * m, scale)?;
     let _style = PanelStyle::begin(&mut c);
     if let Some(sh) = Canvas::shadow(-m, -m, w + 2.0 * m, h + 2.0 * m, w, h, &shadow_spec(true), scale) {
         c.draw_canvas(&sh, 0.0, 0.0);
@@ -1967,7 +1969,7 @@ pub fn control_panel(theme: &Theme, fonts: &Fonts, info: &ControlInfo, scale: f3
     let (parts, h) = control_layout(info);
     let w = CONTROL_W;
     let m = MENU_SHADOW as f32;
-    let mut c = Canvas::new(w + 2.0 * m, h + m, scale)?;
+    let mut c = gpu_canvas(w + 2.0 * m, h + m, scale)?;
     let _style = PanelStyle::begin(&mut c);
     let s = ShadowSpec { blur: 10.0, offset_y: 4.0, radius: 10.0, alpha: 0.45 };
     if let Some(sh) = menu_shadow(w, h, m, &s, scale) {
@@ -2405,7 +2407,7 @@ fn keyboard_glyph(c: &mut Canvas, cx: f32, cy: f32, w: f32, col: Color) {
 
 pub fn osd(kind: OsdKind, level: f32, muted: bool, alpha: f32, scale: f32) -> Option<Canvas> {
     let s = OSD_SIZE;
-    let mut c = Canvas::new(s, s, scale)?;
+    let mut c = gpu_canvas(s, s, scale)?;
     let a = |v: u8| ((v as f32) * alpha.clamp(0.0, 1.0)) as u8;
     c.fill(rrect(0.0, 0.0, s, s, 22.0), &solid(rgba(30, 32, 36, a(120))));
     let white = rgba(255, 255, 255, a(235));
@@ -2489,7 +2491,7 @@ pub fn user_picture_modern(c: &mut Canvas, x: f32, y: f32, s: f32, dark: bool) {
 #[allow(clippy::too_many_arguments)]
 pub fn lock_panel(fonts: &Fonts, theme: &Theme, name: &str, dots: usize, message: Option<&str>, busy: bool, caret: bool, pressed: bool, spin: f32, scale: f32) -> Option<Canvas> {
     let (w, h, m) = (LOCK_W, LOCK_H, LOCK_SHADOW);
-    let mut c = Canvas::new(w + 2.0 * m, h + 2.0 * m, scale)?;
+    let mut c = gpu_canvas(w + 2.0 * m, h + 2.0 * m, scale)?;
     if let Some(sh) = Canvas::shadow(-m, -m, w + 2.0 * m, h + 2.0 * m, w, h, &ShadowSpec { blur: 16.0, offset_y: 6.0, radius: 8.0, alpha: 0.5 }, scale) {
         c.draw_canvas(&sh, 0.0, 0.0);
     }
@@ -2598,7 +2600,7 @@ pub fn startup_bar() -> StartupBar {
 
 pub fn startup_panel(fonts: &Fonts, theme: &Theme, status: &str, progress: f32, scale: f32) -> Option<Canvas> {
     let (w, h, m) = (STARTUP_W, STARTUP_H, STARTUP_SHADOW);
-    let mut c = Canvas::new(w + 2.0 * m, h + 2.0 * m, scale)?;
+    let mut c = gpu_canvas(w + 2.0 * m, h + 2.0 * m, scale)?;
     if let Some(sh) = Canvas::shadow(-m, -m, w + 2.0 * m, h + 2.0 * m, w, h, &ShadowSpec { blur: 16.0, offset_y: 6.0, radius: 8.0, alpha: 0.45 }, scale) {
         c.draw_canvas(&sh, 0.0, 0.0);
     }
@@ -2705,7 +2707,7 @@ fn quick_search_modern(fonts: &Fonts, theme: &Theme, query: &str, caret: bool, r
     let none = rows.is_empty();
     let (w, h) = (QSM_W, quick_search_height(rows.len(), query.is_empty(), none).ceil());
     let m = QSM_SHADOW;
-    let mut c = chrome_canvas(w + 2.0 * m, h + 2.0 * m, scale)?;
+    let mut c = gpu_canvas(w + 2.0 * m, h + 2.0 * m, scale)?;
     let _style = PanelStyle::begin(&mut c);
     let s = ShadowSpec { blur: 22.0, offset_y: 8.0, radius: QSM_R, alpha: 0.30 };
     if let Some(sh) = Canvas::shadow(-m, -m, w + 2.0 * m, h + 2.0 * m, w, h, &s, scale) {
@@ -2772,7 +2774,7 @@ pub fn quick_search(fonts: &Fonts, theme: &Theme, query: &str, caret: bool, rows
     let none = rows.is_empty();
     let (w, h) = (QS_W, quick_search_height(rows.len(), query.is_empty(), none).ceil());
     let m = MENU_SHADOW as f32;
-    let mut c = chrome_canvas(w + 2.0 * m, h + m, scale)?;
+    let mut c = gpu_canvas(w + 2.0 * m, h + m, scale)?;
     let _style = PanelStyle::begin(&mut c);
     let s = ShadowSpec { blur: 8.0, offset_y: 4.0, radius: 0.0, alpha: 0.45 };
     if let Some(sh) = menu_shadow(w, h, m, &s, scale) {
@@ -2859,7 +2861,7 @@ pub fn expose_label(fonts: &Fonts, text: &str, scale: f32) -> Option<Canvas> {
         t.push('…');
     }
     let (w, h) = ((fonts.measure(&t, px, true) + 28.0).ceil(), 26.0);
-    let mut c = Canvas::new(w, h, scale)?;
+    let mut c = gpu_canvas(w, h, scale)?;
     c.fill(rrect(0.0, 0.0, w, h, h / 2.0), &solid(rgba(20, 20, 24, 170)));
     fonts.draw(&mut c, &t, 14.0, 17.5, px, true, Color::WHITE);
     Some(c)
@@ -2870,7 +2872,7 @@ pub fn expose_label(fonts: &Fonts, text: &str, scale: f32) -> Option<Canvas> {
 /// `target` (sob o mouse, ou onde a janela vai cair) fica com a branca.
 /// As miniaturas em si (o fundo e as janelas) são desenhadas por cima pelo compositor.
 pub fn desk_strip(fonts: &Fonts, rects: &[(f32, f32, f32, f32)], cur: usize, target: Option<usize>, w: f32, h: f32, scale: f32) -> Option<Canvas> {
-    let mut c = Canvas::new(w, h, scale)?;
+    let mut c = gpu_canvas(w, h, scale)?;
     for (i, &(x, y, rw, rh)) in rects.iter().enumerate() {
         // Sombra suave e a moldura, um pouco para fora da miniatura.
         for (k, a) in [(5.0, 18), (3.0, 30), (1.5, 50)] {
@@ -2915,7 +2917,7 @@ pub fn app_switcher_size(n: usize, max_w: f32) -> (f32, f32, f32) {
 /// nome dele embaixo.
 pub fn app_switcher(fonts: &Fonts, apps: &[(Icon, String)], selected: usize, max_w: f32, scale: f32) -> Option<Canvas> {
     let (w, h, k) = app_switcher_size(apps.len(), max_w);
-    let mut c = Canvas::new(w, h, scale)?;
+    let mut c = gpu_canvas(w, h, scale)?;
     c.fill(rrect(0.0, 0.0, w, h, 20.0 * k.max(0.5)), &solid(rgba(24, 26, 30, 165)));
     let cell = SW_CELL * k;
     let icon = SW_ICON * k;
@@ -2968,7 +2970,7 @@ pub fn window_switcher_layout(sizes: &[(f32, f32)], max_w: f32) -> ((f32, f32), 
 /// pelo compositor por cima, nas áreas de `window_switcher_layout`.
 pub fn window_switcher(fonts: &Fonts, sizes: &[(f32, f32)], selected: usize, title: &str, max_w: f32, scale: f32) -> Option<Canvas> {
     let ((w, h), slots) = window_switcher_layout(sizes, max_w);
-    let mut c = Canvas::new(w, h, scale)?;
+    let mut c = gpu_canvas(w, h, scale)?;
     c.fill(rrect(0.0, 0.0, w, h, 20.0), &solid(rgba(24, 26, 30, 165)));
     let n = sizes.len().max(1) as f32;
     let cw = (w - 2.0 * SW_PAD - (n - 1.0) * WS_GAP) / n;
@@ -3367,7 +3369,7 @@ pub fn stack_grid(fonts: &Fonts, st: &StackGridState, items: &[StackEntry], scal
     let (cols, rows, w, h) = stack_geom(st.total);
     let dark = st.dark;
     let m = STACK_SHADOW;
-    let mut c = Canvas::new(w + 2.0 * m, h + STACK_ARROW + 2.0 * m, scale)?;
+    let mut c = gpu_canvas(w + 2.0 * m, h + STACK_ARROW + 2.0 * m, scale)?;
     let (bg, line, text, dim) = if dark {
         (rgba(44, 44, 48, 238), rgba(255, 255, 255, 40), Color::from_rgba8(240, 240, 242, 255), Color::from_rgba8(170, 170, 176, 255))
     } else {
@@ -3708,7 +3710,7 @@ pub fn fan_pieces(fonts: &Fonts, items: &[StackEntry], slots: usize, bend: f32, 
 /// composed in one picture with the shadow margin.
 pub fn stack_fan(fonts: &Fonts, items: &[StackEntry], slots: usize, bend: f32, off: f32, t: f32, hover: Option<StackPart>, scale: f32) -> Option<Canvas> {
     let (w, h) = stack_fan_size(slots, bend);
-    let mut c = Canvas::new(w, h, scale)?;
+    let mut c = gpu_canvas(w, h, scale)?;
     let k = c.scale;
     for p in fan_pieces(fonts, items, slots, bend, off, t, hover, scale) {
         let turned = p.deg.abs() > 0.05;
