@@ -140,13 +140,77 @@ pub fn bar_button(open: bool, scale: f32) -> Option<Canvas> {
 // ---------------------------------------------------------------------------
 
 pub fn clock(f: &Fonts, h: u32, m: u32, s: u32, label: &str, scale: f32) -> Option<Canvas> {
-    let kind = WidgetKind::Clock;
-    let (w, hh) = kind.size();
-    let mut c = base(kind, 16.0, scale)?;
+    let mut c = base(WidgetKind::Clock, 16.0, scale)?;
+    clock_dial(&mut c, f, label);
+    let (cx, cy) = clock_center();
+    for (k, a) in clock_angles(h, m, s).into_iter().enumerate() {
+        let (len, wd, col) = HANDS[k];
+        let a = a - FRAC_PI_2;
+        let mut pb = PathBuilder::new();
+        pb.move_to(cx - a.cos() * 6.0, cy - a.sin() * 6.0);
+        pb.line_to(cx + a.cos() * len, cy + a.sin() * len);
+        c.stroke_round(pb.finish(), &solid(rgba(col[0], col[1], col[2], 255)), wd);
+    }
+    clock_glass_on(&mut c);
+    Some(c)
+}
+
+/// The radius of the clock's dial (points).
+const CLOCK_R: f32 = 56.0;
+
+/// The hands of the clock: length, width and color (hour, minute, second).
+const HANDS: [(f32, f32, [u8; 3]); 3] = [(CLOCK_R * 0.5, 4.0, [20, 20, 24]), (CLOCK_R * 0.78, 2.6, [20, 20, 24]), (CLOCK_R * 0.86, 1.2, [210, 40, 30])];
+
+/// The center of the clock's dial in the widget's picture (points, with the margin).
+pub fn clock_center() -> (f32, f32) {
+    let (w, _) = WidgetKind::Clock.size();
+    (M + w / 2.0, M + 70.0)
+}
+
+/// The angles of the hands (hour, minute, second), in radians clockwise from 12.
+pub fn clock_angles(h: u32, m: u32, s: u32) -> [f32; 3] {
+    [((h % 12) as f32 + m as f32 / 60.0) / 12.0 * TAU, (m as f32 + s as f32 / 60.0) / 60.0 * TAU, s as f32 / 60.0 * TAU]
+}
+
+/// The case, the dial and the city, without the hands (they are turned by the GPU of the
+/// compositor over it; see `clock_hand` and `clock_glass`).
+pub fn clock_face(f: &Fonts, label: &str, scale: f32) -> Option<Canvas> {
+    let mut c = base(WidgetKind::Clock, 16.0, scale)?;
+    clock_dial(&mut c, f, label);
+    Some(c)
+}
+
+/// What goes over the hands: the pin in the middle and the shine of the glass (the size
+/// of the whole widget picture, transparent elsewhere).
+pub fn clock_glass(scale: f32) -> Option<Canvas> {
+    let (w, h) = WidgetKind::Clock.size();
+    let mut c = crate::chrome::gpu_canvas(w + 2.0 * M, h + 2.0 * M, scale)?;
+    clock_glass_on(&mut c);
+    Some(c)
+}
+
+/// The hand `k` (0 hour, 1 minute, 2 second) pointing at 12, and the point it turns
+/// around (points, in its picture).
+pub fn clock_hand(k: usize, scale: f32) -> Option<(Canvas, (f32, f32))> {
+    let (len, wd, col) = *HANDS.get(k)?;
+    let pad = 3.0;
+    let (w, h) = (wd + 2.0 * pad, len + 6.0 + 2.0 * pad);
+    let mut c = crate::chrome::gpu_canvas(w, h, scale)?;
+    let pivot = (w / 2.0, pad + len);
+    let mut pb = PathBuilder::new();
+    pb.move_to(pivot.0, pivot.1 + 6.0);
+    pb.line_to(pivot.0, pivot.1 - len);
+    c.stroke_round(pb.finish(), &solid(rgba(col[0], col[1], col[2], 255)), wd);
+    Some((c, pivot))
+}
+
+fn clock_dial(c: &mut Canvas, f: &Fonts, label: &str) {
+    let (w, hh) = WidgetKind::Clock.size();
     let (x, y) = (M, M);
     c.fill(rrect(x, y, w, hh, 16.0), &vgrad(y, y + hh, &[(0.0, rgba(70, 70, 74, 255)), (0.5, rgba(24, 24, 26, 255)), (1.0, rgba(10, 10, 12, 255))]));
     c.stroke(rrect(x + 0.5, y + 0.5, w - 1.0, hh - 1.0, 16.0), &solid(rgba(0, 0, 0, 200)), 1.0);
-    let (cx, cy, r) = (x + w / 2.0, y + 70.0, 56.0);
+    let (cx, cy) = clock_center();
+    let r = CLOCK_R;
     c.fill(circle(cx, cy, r + 3.0), &linear(cx - r, cy - r, cx + r, cy + r, &[(0.0, rgba(200, 202, 208, 255)), (0.5, rgba(110, 112, 120, 255)), (1.0, rgba(190, 192, 200, 255))]));
     c.fill(circle(cx, cy, r), &radial(cx, cy + r * 0.3, r * 1.2, &[(0.0, rgba(255, 255, 255, 255)), (1.0, rgba(222, 224, 230, 255))]));
     for i in 0..60 {
@@ -161,22 +225,17 @@ pub fn clock(f: &Fonts, h: u32, m: u32, s: u32, label: &str, scale: f32) -> Opti
         let a = n as f32 / 12.0 * TAU - FRAC_PI_2;
         let t = n.to_string();
         let tw = f.measure(&t, 11.0, false);
-        f.draw(&mut c, &t, cx + a.cos() * r * 0.68 - tw / 2.0, cy + a.sin() * r * 0.68 + 4.0, 11.0, false, rgba(30, 30, 34, 255));
+        f.draw(c, &t, cx + a.cos() * r * 0.68 - tw / 2.0, cy + a.sin() * r * 0.68 + 4.0, 11.0, false, rgba(30, 30, 34, 255));
     }
-    let ha = ((h % 12) as f32 + m as f32 / 60.0) / 12.0 * TAU - FRAC_PI_2;
-    let ma = (m as f32 + s as f32 / 60.0) / 60.0 * TAU - FRAC_PI_2;
-    let sa = s as f32 / 60.0 * TAU - FRAC_PI_2;
-    for (a, len, wd, col) in [(ha, r * 0.5, 4.0, rgba(20, 20, 24, 255)), (ma, r * 0.78, 2.6, rgba(20, 20, 24, 255)), (sa, r * 0.86, 1.2, rgba(210, 40, 30, 255))] {
-        let mut pb = PathBuilder::new();
-        pb.move_to(cx - a.cos() * 6.0, cy - a.sin() * 6.0);
-        pb.line_to(cx + a.cos() * len, cy + a.sin() * len);
-        c.stroke_round(pb.finish(), &solid(col), wd);
-    }
+    let label = f.ellipsize(&label.to_uppercase(), 10.0, true, w - 16.0);
+    centered(c, f, &label, cx, y + hh - 9.0, 10.0, true, rgba(235, 235, 240, 255));
+}
+
+fn clock_glass_on(c: &mut Canvas) {
+    let (cx, cy) = clock_center();
+    let r = CLOCK_R;
     c.fill(circle(cx, cy, 3.0), &solid(rgba(210, 40, 30, 255)));
     c.fill(oval(cx - r * 0.75, cy - r * 0.95, r * 1.5, r * 0.85), &vgrad(cy - r, cy - r * 0.1, &[(0.0, rgba(255, 255, 255, 120)), (1.0, rgba(255, 255, 255, 0))]));
-    let label = f.ellipsize(&label.to_uppercase(), 10.0, true, w - 16.0);
-    centered(&mut c, f, &label, cx, y + hh - 9.0, 10.0, true, rgba(235, 235, 240, 255));
-    Some(c)
 }
 
 // ---------------------------------------------------------------------------
@@ -662,6 +721,18 @@ pub fn widget_bar(f: &Fonts, w: f32, scale: f32) -> Option<Canvas> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The hands' angles: 3:00 puts the hour hand at a quarter turn, 6:30:15 the minute hand
+    /// past the half and the second hand at a quarter.
+    #[test]
+    fn clock_hand_angles() {
+        let a = clock_angles(3, 0, 0);
+        assert!((a[0] - TAU / 4.0).abs() < 1e-5 && a[1].abs() < 1e-5 && a[2].abs() < 1e-5);
+        let b = clock_angles(18, 30, 15);
+        assert!((b[0] - (6.5 / 12.0) * TAU).abs() < 1e-5);
+        assert!((b[1] - (30.25 / 60.0) * TAU).abs() < 1e-5);
+        assert!((b[2] - TAU / 4.0).abs() < 1e-5);
+    }
 
     #[test]
     fn datas() {

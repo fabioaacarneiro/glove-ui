@@ -177,12 +177,12 @@ fn find_with(theme: &str, name: &str, px: u32, full: bool) -> Option<PathBuf> {
 
 thread_local! {
     /// Imagens já prontas: (arquivo, lado em pixels) → imagem.
-    static RASTER: RefCell<Vec<((PathBuf, u32), Option<std::rc::Rc<Pixmap>>)>> = const { RefCell::new(Vec::new()) };
+    static RASTER: RefCell<Vec<((PathBuf, u32), Option<(std::rc::Rc<Pixmap>, u64)>)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Bytes das imagens de tema guardadas (para medir a memória).
 pub fn raster_bytes() -> (usize, usize) {
-    RASTER.with(|m| (m.borrow().len(), m.borrow().iter().filter_map(|(_, p)| p.as_ref()).map(|p| p.data().len()).sum()))
+    RASTER.with(|m| (m.borrow().len(), m.borrow().iter().filter_map(|(_, p)| p.as_ref()).map(|p| p.0.data().len()).sum()))
 }
 
 /// How far the pictures of the folder `d` are from an icon of `px` pixels (0 = the size
@@ -323,7 +323,17 @@ pub fn image_tinted(theme: &str, name: &str, px: u32, tint: tiny_skia::Color) ->
     image_with(theme, name, px, false, Some(tint))
 }
 
+/// The icon `name` ready, with the id the GPU keeps it by (`gpu::new_picture_id`).
+/// `full`: as `image_full`.
+pub fn image_keyed(theme: &str, name: &str, px: u32, full: bool) -> Option<(std::rc::Rc<Pixmap>, u64)> {
+    keyed_with(theme, name, px, full, None)
+}
+
 fn image_with(theme: &str, name: &str, px: u32, full: bool, tint: Option<tiny_skia::Color>) -> Option<std::rc::Rc<Pixmap>> {
+    keyed_with(theme, name, px, full, tint).map(|(p, _)| p)
+}
+
+fn keyed_with(theme: &str, name: &str, px: u32, full: bool, tint: Option<tiny_skia::Color>) -> Option<(std::rc::Rc<Pixmap>, u64)> {
     let px = px.clamp(8, 512);
     let path = find_with(theme, name, px, full)?;
     let tag = tint.map(|c| c.to_color_u8()).map(|c| format!("#{:02x}{:02x}{:02x}{:02x}", c.red(), c.green(), c.blue(), c.alpha())).unwrap_or_default();
@@ -341,7 +351,7 @@ fn image_with(theme: &str, name: &str, px: u32, full: bool, tint: Option<tiny_sk
                 *p = tiny_skia::PremultipliedColorU8::from_rgba(k(c.red()), k(c.green()), k(c.blue()), a as u8).unwrap_or(*p);
             }
         }
-        std::rc::Rc::new(pm)
+        (std::rc::Rc::new(pm), crate::gpu::new_picture_id())
     });
     RASTER.with(|r| {
         let mut r = r.borrow_mut();

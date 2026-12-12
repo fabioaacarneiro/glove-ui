@@ -479,10 +479,11 @@ fn system_theme() -> String {
 fn draw_themed(pm: &mut Canvas, theme: &str, name: &str, x: f32, y: f32, s: f32) -> bool {
     let k = pm.scale;
     let px = (s * k).round() as u32;
-    let img = if theme.starts_with("mide") { crate::sysicons::image_full(theme, name, px) } else { crate::sysicons::image(theme, name, px) };
-    let Some(img) = img else { return false };
-    let paint = tiny_skia::PixmapPaint { quality: tiny_skia::FilterQuality::Bilinear, ..Default::default() };
-    pm.draw_pixmap_t(img.as_ref().as_ref(), &paint, tiny_skia::Transform::from_translate((x * k).round(), (y * k).round()));
+    let img = crate::sysicons::image_keyed(theme, name, px, theme.starts_with("mide"));
+    let Some((img, id)) = img else { return false };
+    // Placed whole on the pixel: on the GPU only a reference (the GPU keeps the picture).
+    let (w, h) = (img.width(), img.height());
+    pm.draw_frozen(id, &crate::gpu::Pic::Pixmap(img), w, h, (x * k).round() / k, (y * k).round() / k);
     true
 }
 
@@ -656,9 +657,10 @@ pub fn draw_bare(pm: &mut Canvas, fonts: &Fonts, icon: Icon, x: f32, y: f32, s: 
     // Os ícones novos são detalhados: desenhados uma vez por tamanho e reaproveitados.
     if icon.tiger_style() && s >= 12.0 {
         if let Some((img, pad, side)) = cached(fonts, icon, letter, s, pm.scale) {
-            // Centrado: o tamanho guardado pode diferir 1 pixel do pedido.
+            // Centrado: o tamanho guardado pode diferir 1 pixel do pedido. Na GPU, só a
+            // referência: a placa guarda a imagem e a reaproveita.
             let off = (s - side) / 2.0 - pad;
-            pm.draw_canvas(&img, x + off, y + off);
+            pm.draw_frozen(img.1, &img.0, img.2, img.3, x + off, y + off);
             return;
         }
     }
@@ -667,16 +669,20 @@ pub fn draw_bare(pm: &mut Canvas, fonts: &Fonts, icon: Icon, x: f32, y: f32, s: 
 
 thread_local! {
     /// Ícones já desenhados: (ícone e o dia, para a Agenda; lado em pixels; escala) → imagem.
-    static CACHE: std::cell::RefCell<Vec<((String, u32, u32), std::rc::Rc<Canvas>)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static CACHE: std::cell::RefCell<Vec<((String, u32, u32), Frozen)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// Bytes guardados no cache de ícones desenhados (para medir a memória).
 pub fn cache_bytes() -> usize {
-    CACHE.with(|m| m.borrow().iter().map(|(_, c)| c.data().len()).sum())
+    CACHE.with(|m| m.borrow().iter().map(|(_, c)| c.0.len()).sum())
 }
 
 /// O ícone pronto no tamanho `s` (em pixels inteiros), com uma margem para a sombra.
-fn cached(fonts: &Fonts, icon: Icon, letter: Option<char>, s: f32, scale: f32) -> Option<(std::rc::Rc<Canvas>, f32, f32)> {
+/// A picture drawn once and kept: its pixels (shared), the id the GPU keeps it by, and
+/// its size in pixels.
+type Frozen = (crate::gpu::Pic, u64, u32, u32);
+
+fn cached(fonts: &Fonts, icon: Icon, letter: Option<char>, s: f32, scale: f32) -> Option<(Frozen, f32, f32)> {
     // Grandes (ampliação do Dock): de 2 em 2 pixels, metade dos desenhos.
     let raw = (s * scale).max(1.0);
     let px = if raw > 64.0 { ((raw / 2.0).round() * 2.0) as u32 } else { raw.round() as u32 };
@@ -699,14 +705,15 @@ fn cached(fonts: &Fonts, icon: Icon, letter: Option<char>, s: f32, scale: f32) -
     }
     let mut c = Canvas::new(side + 2.0 * pad, side + 2.0 * pad, scale)?;
     draw_raw(&mut c, fonts, icon, pad, pad, side, letter);
-    let c = std::rc::Rc::new(c);
+    let (pw, ph) = (c.px_width(), c.px_height());
+    let c: Frozen = (crate::gpu::Pic::Pixmap(std::rc::Rc::new(c.pm)), crate::gpu::new_picture_id(), pw, ph);
     CACHE.with(|m| {
         let mut m = m.borrow_mut();
         m.push((key, c.clone()));
         // No máximo uns 12 MB por processo: os mais antigos saem primeiro.
-        let mut total: usize = m.iter().map(|(_, c)| c.data().len()).sum();
+        let mut total: usize = m.iter().map(|(_, c)| c.0.len()).sum();
         while m.len() > 1 && total > 12 << 20 {
-            total -= m[0].1.data().len();
+            total -= m[0].1 .0.len();
             m.remove(0);
         }
     });

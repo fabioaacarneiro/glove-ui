@@ -830,8 +830,7 @@ impl Canvas {
     /// This picture will not change any more: in GPU mode, drawing it (`draw_canvas`) lets
     /// the GPU keep it and send it only once.
     pub fn freeze(&mut self) {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let id = crate::gpu::new_picture_id();
         self.stable = Some((id, std::rc::Rc::new(self.data().to_vec())));
     }
 
@@ -1144,7 +1143,7 @@ impl Canvas {
         if self.gpu.is_some() {
             if let Some(clip) = self.gpu_begin() {
                 if let Some(g) = &mut self.gpu {
-                    g.cmds.push(crate::gpu::GCmd::Sprite { dst, w: img.width(), h: img.height(), id, data: data.clone(), clip });
+                    g.cmds.push(crate::gpu::GCmd::Sprite { dst, w: img.width(), h: img.height(), id, data: crate::gpu::Pic::Vec(data.clone()), clip });
                 }
             }
             return;
@@ -1856,7 +1855,7 @@ impl Canvas {
                 if let Some(clip) = self.gpu_begin() {
                     let (id, data) = (*id, data.clone());
                     if let Some(g) = &mut self.gpu {
-                        g.cmds.push(crate::gpu::GCmd::Cached { x: ox, y: oy, w: sw as u32, h: sh as u32, id, data, clip });
+                        g.cmds.push(crate::gpu::GCmd::Cached { x: ox, y: oy, w: sw as u32, h: sh as u32, id, data: crate::gpu::Pic::Vec(data), clip });
                     }
                 }
                 return;
@@ -1981,7 +1980,40 @@ impl Canvas {
 
     /// Compõe outro canvas com o canto em (ox, oy), em pixels (sem anotar).
     fn blit_canvas(&mut self, other: &Canvas, ox: i32, oy: i32) {
-        let (sw, sh) = (other.px_width() as i32, other.px_height() as i32);
+        self.blit_bytes(other.data(), other.px_width() as i32, other.px_height() as i32, ox, oy);
+    }
+
+    /// A picture that does not change (`id` names it; a new picture needs a new id, from
+    /// `gpu::new_picture_id`), `pw`×`ph` pixels, with its corner at (x, y) points rounded to
+    /// the pixel. On the GPU only a reference goes in the list: the GPU keeps the picture
+    /// (sent once) and places it; on the CPU it is blended in. The icons of the Dock, the
+    /// desk and the menus.
+    pub fn draw_frozen(&mut self, id: u64, pic: &crate::gpu::Pic, pw: u32, ph: u32, x: f32, y: f32) {
+        if pic.len() < (pw * ph * 4) as usize {
+            return;
+        }
+        let s = self.scale;
+        let (ox, oy) = ((x * s).round() as i32, (y * s).round() as i32);
+        if self.gpu.is_some() {
+            if let Some(clip) = self.gpu_begin() {
+                if let Some(g) = &mut self.gpu {
+                    g.cmds.push(crate::gpu::GCmd::Cached { x: ox, y: oy, w: pw, h: ph, id, data: pic.clone(), clip });
+                }
+            }
+            return;
+        }
+        if self.rec.is_some() {
+            let mut k = Fp::new(17);
+            k.rect([ox, oy, pw as i32, ph as i32]);
+            k.u(id);
+            if self.note([ox, oy, ox + pw as i32, oy + ph as i32], k.finish()) {
+                return;
+            }
+        }
+        self.blit_bytes(pic, pw as i32, ph as i32, ox, oy);
+    }
+
+    fn blit_bytes(&mut self, src: &[u8], sw: i32, sh: i32, ox: i32, oy: i32) {
         let [bx0, by0, bx1, by1] = self.bounds();
         let (x0, x1) = (ox.max(bx0), (ox + sw).min(bx1));
         let (y0, y1) = (oy.max(by0), (oy + sh).min(by1));
@@ -1989,7 +2021,6 @@ impl Canvas {
             return;
         }
         let n = (x1 - x0) as usize * 4;
-        let src = other.data();
         for yy in y0..y1 {
             let si = ((yy - oy) as usize * sw as usize + (x0 - ox) as usize) * 4;
             let di = self.idx(x0, yy);

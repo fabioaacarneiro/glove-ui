@@ -20,6 +20,29 @@ pub struct GlyphBits {
 pub type GlyphKey = (u64, char, u32, bool);
 
 /// One drawing command, in pixels of the whole canvas.
+/// The pixels of a picture the GPU keeps (by id): shared, never copied for the list.
+#[derive(Clone)]
+pub enum Pic {
+    Vec(Rc<Vec<u8>>),
+    Pixmap(Rc<tiny_skia::Pixmap>),
+}
+
+impl std::ops::Deref for Pic {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        match self {
+            Pic::Vec(v) => v,
+            Pic::Pixmap(p) => p.data(),
+        }
+    }
+}
+
+/// A new id for a picture kept by the GPU (`GCmd::Cached`/`Sprite`): unique in the process.
+pub fn new_picture_id() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    0x7069_6300_0000_0000 | NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 pub enum GCmd {
     /// A rectangle of one color (premultiplied RGBA, 0 to 1), already cropped.
     Rect { r: [i32; 4], color: [f32; 4] },
@@ -29,12 +52,12 @@ pub enum GCmd {
     Image { x: i32, y: i32, w: u32, h: u32, data: Vec<u8> },
     /// A picture that does not change (a menu shadow), kept by the GPU by `id`: sent once.
     /// At (x, y), cropped to `clip`.
-    Cached { x: i32, y: i32, w: u32, h: u32, id: u64, data: Rc<Vec<u8>>, clip: [i32; 4] },
+    Cached { x: i32, y: i32, w: u32, h: u32, id: u64, data: Pic, clip: [i32; 4] },
     /// A picture that does not change, kept by the GPU by `id` (sent once) and drawn scaled
     /// to `dst` (pixels, not rounded) with smoothing: what moves in an animation (the items
     /// of a view changing in Files) is moved by the GPU, not painted again on the CPU and
     /// sent as a new picture every frame. Cropped to `clip`.
-    Sprite { dst: [f32; 4], w: u32, h: u32, id: u64, data: Rc<Vec<u8>>, clip: [i32; 4] },
+    Sprite { dst: [f32; 4], w: u32, h: u32, id: u64, data: Pic, clip: [i32; 4] },
     /// Makes a rectangle transparent (what is under the window shows there).
     Clear { r: [i32; 4] },
     /// Multiplies what is there by `cov` (0 to 255, one byte per pixel, `w`×`h` at (x, y)):
@@ -370,6 +393,11 @@ mod tests {
                     ("ending_spinner", Box::new(|| ending_spinner(&theme, 0.3, scale))),
                     ("widget_bar", Box::new(|| crate::widgets::widget_bar(&f, 600.0, scale))),
                     ("close_button", Box::new(|| crate::widgets::close_button(scale))),
+                    ("dock_icon", Box::new(|| dock_icon(&f, crate::icons::Icon::Files, None, 48.0, scale).map(|d| d.0))),
+                    ("dock_icon_calc", Box::new(|| dock_icon(&f, crate::icons::Icon::Calculator, None, 64.0, scale).map(|d| d.0))),
+                    ("clock_face", Box::new(|| crate::widgets::clock_face(&f, "Sao Paulo", scale))),
+                    ("clock_glass", Box::new(|| crate::widgets::clock_glass(scale))),
+                    ("clock_hand", Box::new(|| crate::widgets::clock_hand(2, scale).map(|h| h.0))),
                 ];
                 for (name, make) in &pieces {
                     set_chrome_gpu(false);
