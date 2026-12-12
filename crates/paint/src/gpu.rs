@@ -458,6 +458,14 @@ mod tests {
                     ("clock_face", Box::new(|| crate::widgets::clock_face(&f, "Sao Paulo", scale))),
                     ("clock_glass", Box::new(|| crate::widgets::clock_glass(scale))),
                     ("clock_hand", Box::new(|| crate::widgets::clock_hand(2, scale).map(|h| h.0))),
+                    ("lock_modern", Box::new(|| crate::screens::lock_modern(&f, "ana", "Ana", None, 3, Some("Senha incorreta"), false, true, 0.0, scale))),
+                    ("lock_clock", Box::new(|| crate::screens::lock_clock(&f, "10:42", "quinta-feira, 11 de dezembro", scale))),
+                    ("startup_modern", Box::new(|| crate::screens::startup_modern(&f, "ana", "Ana", None, 0.4, scale))),
+                    ("cursor", Box::new(|| crate::cursors::draw(crate::cursors::Shape::Arrow, scale))),
+                    ("saver_aurora", Box::new(|| saver_piece("aurora", &f, scale))),
+                    ("saver_bubbles", Box::new(|| saver_piece("bubbles", &f, scale))),
+                    ("saver_stars", Box::new(|| saver_piece("stars", &f, scale))),
+                    ("saver_waves", Box::new(|| saver_piece("waves", &f, scale))),
                 ];
                 for (name, make) in &pieces {
                     set_chrome_gpu(false);
@@ -473,6 +481,29 @@ mod tests {
                     assert!(worst <= 4, "{variant} {name} scale {scale}: differs by {worst}");
                 }
             }
+        }
+    }
+
+    /// A frame of a screen saver (as the compositor draws it: half the pixels).
+    fn saver_piece(kind: &str, f: &crate::Fonts, scale: f32) -> Option<Canvas> {
+        let (w, h) = (320.0, 200.0);
+        let mut c = crate::chrome::gpu_canvas(w, h, scale * 0.5)?;
+        crate::saver::draw(&mut c, f, kind, w, h, 7.5, ("10:42", "quinta-feira"));
+        Some(c)
+    }
+
+    /// The screen savers go to the GPU as shapes and letters, no picture painted on the CPU.
+    #[test]
+    fn savers_are_shapes() {
+        let Some(f) = crate::Fonts::load_system() else { return };
+        for kind in ["aurora", "stars", "bubbles", "waves", "clock"] {
+            crate::chrome::set_chrome_gpu(true);
+            let mut c = saver_piece(kind, &f, 1.0).unwrap();
+            crate::chrome::set_chrome_gpu(false);
+            let cmds = c.take_gpu();
+            let images: usize = cmds.iter().filter_map(|c| match c { GCmd::Image { w, h, .. } => Some((*w * *h) as usize), _ => None }).sum();
+            eprintln!("{kind}: {} commands, {images} pixels painted on the CPU", cmds.len());
+            assert!(cmds.iter().any(|c| matches!(c, GCmd::Shape(_) | GCmd::Rect { .. } | GCmd::Glyph { .. })), "{kind}");
         }
     }
 

@@ -312,7 +312,8 @@ fn ball(c: &mut Canvas, cx: f32, cy: f32, r: f32) {
 
 /// Draws `shape` at `scale` (pixels per point). The picture is `SIDE`×`SIDE` points.
 pub fn draw(shape: Shape, scale: f32) -> Option<Canvas> {
-    let mut c = Canvas::new(SIDE, SIDE, scale)?;
+    // In the compositor, recorded for its GPU (the cursor is a texture drawn by it).
+    let mut c = crate::chrome::gpu_canvas(SIDE, SIDE, scale)?;
     let m = SIDE / 2.0;
     match shape {
         Shape::Arrow => arrow(&mut c),

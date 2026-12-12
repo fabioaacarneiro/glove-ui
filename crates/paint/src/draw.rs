@@ -870,7 +870,7 @@ impl Canvas {
 
     /// The pixels of a canvas in GPU mode (its list played on the CPU, then what is still
     /// painted in it on top), as a canvas of its own.
-    fn flattened(&self) -> Option<Canvas> {
+    pub fn flattened(&self) -> Option<Canvas> {
         let mut c = Canvas::new(self.w, self.h, self.scale)?;
         if let Some(g) = &self.gpu {
             crate::gpu::replay(&g.cmds, &mut c.pm);
@@ -1472,6 +1472,14 @@ impl Canvas {
             }
             if self.grad_rows(x, y, w, h, paint) {
                 return;
+            }
+            // Any other gradient: the shape program of the GPU paints it as a square box.
+            if matches!(paint.shader, Shader::LinearGradient(_) | Shader::RadialGradient(_)) {
+                if let Some(p) = rrect4(x, y, w, h, [0.0; 4]) {
+                    if self.gpu_shape(&p, paint, 0.0) {
+                        return;
+                    }
+                }
             }
         }
         if self.rec.is_some() {

@@ -148,6 +148,11 @@ pub fn set_chrome_gpu(on: bool) {
     CHROME_GPU.with(|c| c.set(on));
 }
 
+/// The pieces of the compositor are recorded for its GPU now (`set_chrome_gpu`).
+pub fn chrome_gpu() -> bool {
+    CHROME_GPU.with(|g| g.get())
+}
+
 /// The canvas of a piece of the compositor: in GPU mode when the compositor asked (the
 /// compositor turns the list into a texture with its GPU; `to_tex`). Not for what reads
 /// its own pixels after painting, nor for cursors.
@@ -1369,7 +1374,7 @@ pub const CURSOR_HOTSPOT: (f32, f32) = (4.0, 3.0);
 /// Cursor de seta da era: preto, contorno branco e sombra suave. Desenhado aqui
 /// (a sessão própria não tem o cursor do desktop por baixo).
 pub fn cursor_arrow(scale: f32) -> Option<Canvas> {
-    let mut c = Canvas::new(24.0, 28.0, scale)?;
+    let mut c = gpu_canvas(24.0, 28.0, scale)?;
     let (ox, oy) = CURSOR_HOTSPOT;
     let pts: [(f32, f32); 7] = [(0.0, 0.0), (0.0, 16.5), (4.0, 12.8), (6.8, 19.2), (9.6, 18.0), (6.9, 11.8), (12.2, 11.8)];
     let arrow = |dx: f32, dy: f32| {
@@ -1394,7 +1399,7 @@ pub const HAND_HOTSPOT: (f32, f32) = (9.5, 2.0);
 /// Cursor de mãozinha (links e botões de páginas): uma luva branca apontando com o
 /// indicador, contorno preto e o punho da luva cinza. Desenho próprio do Glove.
 pub fn cursor_hand(scale: f32) -> Option<Canvas> {
-    let mut c = Canvas::new(26.0, 30.0, scale)?;
+    let mut c = gpu_canvas(26.0, 30.0, scale)?;
     let shapes = |dx: f32, dy: f32| -> Vec<Option<tiny_skia::Path>> {
         vec![
             // Indicador em pé.
@@ -1438,7 +1443,7 @@ pub const IBEAM_HOTSPOT: (f32, f32) = (6.0, 11.0);
 
 /// Cursor de texto (a barra em I), preto com contorno branco.
 pub fn cursor_ibeam(scale: f32) -> Option<Canvas> {
-    let mut c = Canvas::new(12.0, 22.0, scale)?;
+    let mut c = gpu_canvas(12.0, 22.0, scale)?;
     let beam = || {
         let mut pb = tiny_skia::PathBuilder::new();
         pb.move_to(2.5, 2.0);
@@ -1465,7 +1470,7 @@ pub const RESIZE_CURSOR_SIZE: f32 = 26.0;
 /// sombra, girada `angle` graus (0 = ↔, 90 = ↕, 45 = ⤡, −45 = ⤢).
 pub fn cursor_resize(angle: f32, scale: f32) -> Option<Canvas> {
     let side = RESIZE_CURSOR_SIZE;
-    let mut c = Canvas::new(side, side, scale)?;
+    let mut c = gpu_canvas(side, side, scale)?;
     let (sin, cos) = angle.to_radians().sin_cos();
     // Seta deitada, centrada na origem.
     let pts: [(f32, f32); 10] = [(-9.5, 0.0), (-5.0, -4.6), (-5.0, -1.6), (5.0, -1.6), (5.0, -4.6), (9.5, 0.0), (5.0, 4.6), (5.0, 1.6), (-5.0, 1.6), (-5.0, 4.6)];
@@ -1747,7 +1752,7 @@ pub fn force_quit_panel(fonts: &Fonts, theme: &Theme, rows: &[ForceQuitRow], sel
 pub const WAIT_CURSOR_SIZE: f32 = 24.0;
 pub fn cursor_wait(step: i32, scale: f32) -> Option<Canvas> {
     let s = WAIT_CURSOR_SIZE;
-    let mut c = Canvas::new(s, s, scale)?;
+    let mut c = gpu_canvas(s, s, scale)?;
     let r = s / 2.0 - 1.5;
     c.fill(circle(s / 2.0, s / 2.0, r), &solid(rgba(250, 250, 250, 240)));
     c.stroke(circle(s / 2.0, s / 2.0, r), &solid(rgba(0, 0, 0, 150)), 1.0);

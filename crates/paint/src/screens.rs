@@ -134,7 +134,7 @@ const FIELD_H: f32 = 30.0;
 #[allow(clippy::too_many_arguments)]
 pub fn lock_modern(fonts: &Fonts, login: &str, name: &str, photo: Option<&Pixmap>, dots: usize, message: Option<&str>, busy: bool, caret: bool, spin: f32, scale: f32) -> Option<Canvas> {
     let (w, h) = (LOCK_MODERN_W, LOCK_MODERN_H);
-    let mut c = Canvas::new(w, h, scale)?;
+    let mut c = crate::chrome::gpu_canvas(w, h, scale)?;
     let cx = w / 2.0;
     round_photo(&mut c, photo, Some(login), cx - PHOTO / 2.0, 0.0, PHOTO);
     light_text(&mut c, fonts, name, cx, PHOTO + 26.0, 15.0, true, 255);
@@ -172,7 +172,7 @@ pub fn lock_modern(fonts: &Fonts, login: &str, name: &str, photo: Option<&Pixmap
 /// The clock of the lock screen: the date and, under it, the time in big numbers.
 pub fn lock_clock(fonts: &Fonts, time: &str, date: &str, scale: f32) -> Option<Canvas> {
     let (w, h) = (520.0, 130.0);
-    let mut c = Canvas::new(w, h, scale)?;
+    let mut c = crate::chrome::gpu_canvas(w, h, scale)?;
     light_text(&mut c, fonts, date, w / 2.0, 22.0, 18.0, true, 235);
     light_text(&mut c, fonts, time, w / 2.0, 112.0, 84.0, true, 245);
     Some(c)
@@ -193,7 +193,7 @@ pub fn startup_modern_bar() -> crate::chrome::StartupBar {
 
 pub fn startup_modern(fonts: &Fonts, login: &str, name: &str, photo: Option<&Pixmap>, progress: f32, scale: f32) -> Option<Canvas> {
     let (w, h) = (STARTUP_MODERN_W, STARTUP_MODERN_H);
-    let mut c = Canvas::new(w, h, scale)?;
+    let mut c = crate::chrome::gpu_canvas(w, h, scale)?;
     let cx = w / 2.0;
     let d = 96.0;
     round_photo(&mut c, photo, Some(login), cx - d / 2.0, 0.0, d);
