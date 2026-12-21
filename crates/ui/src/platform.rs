@@ -2529,9 +2529,13 @@ impl<A: App> Runner<A> {
                 self.w.window.resize(seat, self.press_serial, smithay_client_toolkit::reexports::protocols::xdg::shell::client::xdg_toplevel::ResizeEdge::BottomRight);
             }
         }
-        for (id, opts) in std::mem::take(&mut self.w.mem.open_windows) {
+        for (id, opts, dialog) in std::mem::take(&mut self.w.mem.open_windows) {
             if self.w.id != id && !self.others.iter().any(|o| o.id == id) {
                 let win = self.shells.open(&self.qh, id, &opts);
+                if dialog {
+                    win.window.set_parent(Some(&self.w.window));
+                    win.window.commit();
+                }
                 self.others.push(win);
             }
         }

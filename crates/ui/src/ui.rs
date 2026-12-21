@@ -733,8 +733,8 @@ pub struct Memory {
     pub(crate) doc_font_req: Option<String>,
     /// Número da janela desta memória (apps com várias janelas).
     pub(crate) window_id: u32,
-    /// Janelas novas pedidas pelo app: (número, opções).
-    pub(crate) open_windows: Vec<(u32, crate::platform::WindowOptions)>,
+    /// Janelas novas pedidas pelo app: (número, opções, diálogo preso a esta janela).
+    pub(crate) open_windows: Vec<(u32, crate::platform::WindowOptions, bool)>,
     /// O app pediu para redesenhar as outras janelas também.
     pub(crate) redraw_all: bool,
     /// Descritores novos para observar (ex.: o shell de uma aba nova).
@@ -1475,7 +1475,15 @@ impl<'a> Ui<'a> {
     /// Abre outra janela do mesmo app, com o número `id` (escolhido pelo app;
     /// se já existir, nada acontece). O `App::ui` desenha cada uma pelo `window_id`.
     pub fn open_window(&mut self, id: u32, opts: crate::platform::WindowOptions) {
-        self.mem.open_windows.push((id, opts));
+        self.mem.open_windows.push((id, opts, false));
+    }
+
+    /// Como `open_window`, mas a janela nova é um diálogo desta (formulário de
+    /// confirmação, de opções): presa a ela, o Glove a põe no centro e por cima. Regra do
+    /// Glove: confirmar algo nunca fica dentro da janela do app. Enquanto o diálogo está
+    /// aberto, o app desliga a janela de baixo (`set_enabled(false)`).
+    pub fn open_dialog_window(&mut self, id: u32, opts: crate::platform::WindowOptions) {
+        self.mem.open_windows.push((id, opts, true));
     }
 
     /// Pede ao Glove para mostrar um protetor de tela agora (botão Testar).

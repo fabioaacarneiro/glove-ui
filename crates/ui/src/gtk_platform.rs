@@ -1250,9 +1250,10 @@ impl<A: App> State<A> {
         if let Some((at, items)) = ctx {
             self.menu_gtk(i, at, &items);
         }
-        for (nid, opts) in novas {
+        for (nid, opts, dialogo) in novas {
             if self.idx(nid).is_none() {
-                self.abrir(nid, &opts, false, None);
+                let dona = dialogo.then(|| self.wins[i].window.clone());
+                self.abrir(nid, &opts, false, dona.as_ref());
             }
         }
         let _ = id;
