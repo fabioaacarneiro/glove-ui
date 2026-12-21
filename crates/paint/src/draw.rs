@@ -379,6 +379,13 @@ pub struct Op {
     pub key: u64,
 }
 
+/// Where a group that fades starts (`Canvas::fade_mark`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FadeMark {
+    cmds: usize,
+    ops: usize,
+}
+
 /// Impressão digital rápida (não criptográfica) dos parâmetros de um desenho.
 #[derive(Clone, Copy)]
 pub struct Fp(u64);
@@ -1020,6 +1027,56 @@ impl Canvas {
     #[inline]
     pub fn gpu_on(&self) -> bool {
         self.gpu.is_some()
+    }
+
+    /// Where the drawing is now, to fade what is drawn after it (`fade_since`).
+    pub fn fade_mark(&mut self) -> FadeMark {
+        if self.gpu.is_some() {
+            self.gpu_flush();
+        }
+        FadeMark { cmds: self.gpu.as_ref().map_or(0, |g| g.cmds.len()), ops: self.rec.as_ref().map_or(0, |r| r.ops.len()) }
+    }
+
+    /// What was drawn since `mark` (`fade_mark`) shows times `a`, 0 to 1 — a group that fades
+    /// in or out as one (the controls over a video), done by the GPU: the colors of the
+    /// shapes, rectangles and letters times `a`, and the pictures kept by the GPU drawn as
+    /// sprites with that alpha. A picture painted on the CPU in the group shows whole, and so
+    /// does the whole group on the CPU. The notes of the drawings (what tells the frames
+    /// apart) take `a` along, so the window paints the group again at each step of the fade.
+    pub fn fade_since(&mut self, mark: FadeMark, a: f32) {
+        use crate::gpu::{GCmd, GFill};
+        let a = a.clamp(0.0, 1.0);
+        if a >= 1.0 {
+            return;
+        }
+        if let Some(rec) = &mut self.rec {
+            for op in rec.ops.iter_mut().skip(mark.ops) {
+                let mut h = Fp(op.key);
+                h.f(a);
+                op.key = h.finish();
+            }
+        }
+        if self.gpu.is_none() {
+            return;
+        }
+        self.gpu_flush();
+        let Some(g) = &mut self.gpu else { return };
+        let times = |c: &mut [f32; 4]| c.iter_mut().for_each(|v| *v *= a);
+        for cmd in g.cmds.iter_mut().skip(mark.cmds) {
+            match cmd {
+                GCmd::Rect { color, .. } | GCmd::Glyph { color, .. } => times(color),
+                GCmd::Sprite { alpha, .. } => *alpha *= a,
+                GCmd::Shape(sh) => match &mut sh.fill {
+                    GFill::Solid(c) => times(c),
+                    GFill::Linear(_, stops) | GFill::Radial(_, stops) => stops.iter_mut().for_each(|(_, c)| times(c)),
+                },
+                GCmd::Cached { x, y, w, h, id, data, clip } => {
+                    let dst = [*x as f32, *y as f32, (*x + *w as i32) as f32, (*y + *h as i32) as f32];
+                    *cmd = GCmd::Sprite { dst, w: *w, h: *h, id: *id, data: data.clone(), clip: *clip, alpha: a };
+                }
+                GCmd::Image { .. } | GCmd::Clear { .. } | GCmd::Mask { .. } => {}
+            }
+        }
     }
 
     /// Before a GPU command: what was painted on the CPU goes in the list first. Gives the
