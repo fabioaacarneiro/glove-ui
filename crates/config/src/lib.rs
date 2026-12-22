@@ -995,6 +995,9 @@ pub struct OutputsInfo {
     /// Rodando dentro de outro desktop.
     pub nested: bool,
     pub outputs: Vec<OutputInfo>,
+    /// The compositor offers explicit sync (linux-drm-syncobj): the card and its driver have it.
+    #[serde(default)]
+    pub explicit_sync: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
