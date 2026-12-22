@@ -1253,6 +1253,11 @@ pub struct Config {
     /// Abrir apps X11 (liga o Xwayland, uns 20 MB a mais).
     #[serde(default = "yes")]
     pub x11_apps: bool,
+    /// The X11 apps (the games under Wine and Proton, Steam) see the screen in its real
+    /// pixels, not shrunk by the scale (3840 × 2160 at 1.5×, not 2560 × 1440): a game offers
+    /// the real resolution of the monitor. Steam's own scale follows the screen's.
+    #[serde(default = "yes")]
+    pub x11_native: bool,
     /// Troca rápida de usuário: o nome na ponta da barra de menu, com a lista de contas.
     #[serde(default)]
     pub user_menu: bool,
@@ -1586,6 +1591,7 @@ impl Default for Config {
             dock_rev: DOCK_REV,
             prefs_favorites: default_prefs_favorites(),
             x11_apps: true,
+            x11_native: true,
             user_menu: false,
             desk: Desk::default(),
             files: arquivos::Files::default(),
