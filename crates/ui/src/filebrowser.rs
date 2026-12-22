@@ -67,6 +67,11 @@ pub struct FileBrowser {
     /// choosing one changes the extension of the name.
     pub formats: Vec<(String, String)>,
     pub format: usize,
+    /// The disks for the sidebar, read again every 2 s: the mounted ones (pendrives, a
+    /// second disk) and the ones nobody mounted (a click mounts them).
+    volumes: Option<(std::time::Instant, Vec<glove_config::discos::Mount>, Vec<glove_config::discos::Unmounted>)>,
+    /// A disk being mounted (udisks may be asking the admin password): its device and the answer.
+    mounting: Option<(String, std::sync::mpsc::Receiver<Result<PathBuf, String>>)>,
 }
 
 /// Tamanho da folha dentro de uma janela `(w, h)`: o que o usuário pediu (ou o
@@ -183,7 +188,7 @@ impl FileBrowser {
 
     fn new(mode: Mode, dir: Option<PathBuf>, name: String, filter: &[&str]) -> Self {
         let dir = dir.filter(|d| d.is_dir()).unwrap_or_else(home);
-        Self { mode, columns: vec![dir], selected: None, name, filter: filter.iter().map(|s| s.to_lowercase()).collect(), scroll: vec![0.0], error: None, first: true, new_folder: None, new_folder_first: false, new_folder_fresh: false, listing: Default::default(), whole_window: false, grown_from: None, labels: None, sheet_size: None, grip: None, native_key: None, formats: Vec::new(), format: 0 }
+        Self { mode, columns: vec![dir], selected: None, name, filter: filter.iter().map(|s| s.to_lowercase()).collect(), scroll: vec![0.0], error: None, first: true, new_folder: None, new_folder_first: false, new_folder_fresh: false, listing: Default::default(), whole_window: false, grown_from: None, labels: None, sheet_size: None, grip: None, native_key: None, formats: Vec::new(), format: 0, volumes: None, mounting: None }
     }
 
     /// The same request, for the window of its own (Open or Save in a new window, in the
@@ -247,6 +252,44 @@ impl FileBrowser {
         self.columns = vec![p];
         self.scroll = vec![0.0];
         self.selected = None;
+    }
+
+    /// The disks of the sidebar (read again every 2 s while the chooser is open).
+    fn volumes(&mut self) -> (Vec<glove_config::discos::Mount>, Vec<glove_config::discos::Unmounted>) {
+        if self.volumes.as_ref().is_none_or(|v| v.0.elapsed().as_secs() >= 2) {
+            self.volumes = Some((std::time::Instant::now(), glove_config::discos::removable_mounts(), glove_config::discos::unmounted_volumes()));
+        }
+        let v = self.volumes.as_ref().unwrap();
+        (v.1.clone(), v.2.clone())
+    }
+
+    /// A click on a disk nobody mounted: mounts it apart (the admin password may be asked)
+    /// and opens it when it is there.
+    fn mount(&mut self, dev: String) {
+        if self.mounting.is_some() {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let d = dev.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(glove_config::discos::mount_volume(&d));
+        });
+        self.mounting = Some((dev, rx));
+    }
+
+    /// The answer of the mount, when it came: the disk opens, or the reason shows.
+    fn mount_done(&mut self) {
+        let Some((_, rx)) = &self.mounting else { return };
+        let Ok(r) = rx.try_recv() else { return };
+        self.mounting = None;
+        self.volumes = None;
+        match r {
+            Ok(p) => {
+                self.error = None;
+                self.set_root(p);
+            }
+            Err(e) => self.error = Some(tr!("Não foi possível abrir o disco: {}", e)),
+        }
     }
 
     /// Clique num item da coluna `ci`.
@@ -481,16 +524,31 @@ impl Ui<'_> {
         let modern = self.theme.modern;
         self.c.fill_rect(body.x, body.y, SIDE_W, body.h, &solid(if modern { rgba(240, 240, 242, 255) } else { rgba(231, 235, 241, 255) }));
         use glove_paint::icons::FolderKind as F;
-        let mut places: Vec<(&str, PathBuf, Icon)> = vec![(tr!("Disco"), "/".into(), Icon::Disk), (tr!("Início"), home(), Icon::SpecialFolder(F::Home))];
+        fb.mount_done();
+        if fb.mounting.is_some() {
+            self.wake_after(std::time::Duration::from_millis(200));
+        }
+        let (mounted, unmounted) = fb.volumes();
+        // (name, folder or the device to mount, icon)
+        let mut places: Vec<(String, Result<PathBuf, String>, Icon)> = vec![(tr!("Disco").into(), Ok("/".into()), Icon::Disk)];
+        for m in mounted {
+            places.push((m.name, Ok(m.path), Icon::Disk));
+        }
+        for u in unmounted {
+            places.push((u.name, Err(u.dev), Icon::Disk));
+        }
+        places.push((tr!("Início").into(), Ok(home()), Icon::SpecialFolder(F::Home)));
         for (label, key, kind) in [(tr!("Mesa"), "DESKTOP", F::Desktop), (tr!("Documentos"), "DOCUMENTS", F::Documents), (tr!("Downloads"), "DOWNLOAD", F::Downloads), (tr!("Imagens"), "PICTURES", F::Pictures), (tr!("Música"), "MUSIC", F::Music)] {
             if let Some(p) = user_dir(key) {
-                places.push((label, p, Icon::SpecialFolder(kind)));
+                places.push((label.into(), Ok(p), Icon::SpecialFolder(kind)));
             }
         }
         let mut py = body.y + 4.0;
         for (label, p, special) in places {
             let r = Rect::new(body.x, py, SIDE_W, ROW + 2.0);
-            let here = fb.columns.first() == Some(&p);
+            let here = p.as_ref().is_ok_and(|p| fb.columns.first() == Some(p));
+            // A disk nobody mounted shows grey until it is (while mounting, too).
+            let busy = p.as_ref().err().is_some_and(|d| fb.mounting.as_ref().is_some_and(|m| m.0 == *d));
             if modern {
                 // Moderno: pílula cinza na escolhida e ícones de contorno na cor de destaque.
                 if here {
@@ -501,12 +559,20 @@ impl Ui<'_> {
                 if here {
                     self.c.fill_rect(r.x, r.y, r.w, r.h, &solid(self.theme.menu_hot));
                 }
-                icons::draw_bare(self.c, self.fonts, if p == std::path::Path::new("/") { Icon::Disk } else { Icon::Folder }, r.x + 8.0, r.y + 2.0, 16.0, None);
+                icons::draw_bare(self.c, self.fonts, if matches!(special, Icon::Disk) { Icon::Disk } else { Icon::Folder }, r.x + 8.0, r.y + 2.0, 16.0, None);
             }
             let here = here && !modern;
-            self.fonts.draw(self.c, label, r.x + 30.0, r.y + 14.5, 12.0, false, if here { glove_paint::Color::WHITE } else { ink });
+            let col = if here { glove_paint::Color::WHITE } else if p.is_err() { rgba(120, 120, 126, 255) } else { ink };
+            let t = self.fonts.ellipsize(&label, 12.0, false, SIDE_W - 36.0);
+            self.fonts.draw(self.c, &t, r.x + 30.0, r.y + 14.5, 12.0, false, col);
+            if busy {
+                self.fonts.draw(self.c, "…", r.x + SIDE_W - 16.0, r.y + 14.5, 12.0, false, col);
+            }
             if self.hit(r).clicked {
-                fb.set_root(p);
+                match p {
+                    Ok(p) => fb.set_root(p),
+                    Err(dev) => fb.mount(dev),
+                }
             }
             py += ROW + 2.0;
         }

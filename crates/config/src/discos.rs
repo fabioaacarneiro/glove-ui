@@ -221,6 +221,79 @@ fn parent_disk_name_only(dev: &str) -> String {
     format!("/dev/{base}")
 }
 
+/// A disk (or a partition of one) with a filesystem that nobody mounted: a second
+/// internal disk, a Windows partition, a USB disk the user ejected. The sidebars list it
+/// under the mounted ones; a click mounts it (`mount_volume`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unmounted {
+    /// The label, or the size ("Disco de 500 GB") when it has none.
+    pub name: String,
+    /// The device (e.g. "/dev/sda1").
+    pub dev: String,
+}
+
+/// The filesystems a click can mount (the ones udisks mounts without extra tools).
+const MOUNTABLE: [&str; 9] = ["ext2", "ext3", "ext4", "btrfs", "xfs", "vfat", "exfat", "ntfs", "f2fs"];
+
+/// Partitions that belong to a system and not to the user: the EFI partition (GPT and
+/// MBR), the Windows recovery and reserved ones, the BIOS boot one.
+const SYSTEM_PARTTYPES: [&str; 5] = ["c12a7328-f81f-11d2-ba4b-00a0c93ec93b", "0xef", "de94bba4-06d1-4d40-a16a-bfd50179d6ac", "e3c9e316-0b5c-4db8-817d-f92df00215ae", "21686148-6449-6e6f-744e-656564454649"];
+
+/// The disks and partitions that could be mounted and are not (Linux: lsblk).
+pub fn unmounted_volumes() -> Vec<Unmounted> {
+    if cfg!(target_os = "freebsd") {
+        return Vec::new();
+    }
+    let Ok(o) = std::process::Command::new("lsblk").args(["-J", "-b", "-o", "PATH,SIZE,FSTYPE,LABEL,MOUNTPOINTS,TYPE,PARTTYPE"]).output() else { return Vec::new() };
+    parse_lsblk(&String::from_utf8_lossy(&o.stdout))
+}
+
+pub fn parse_lsblk(json: &str) -> Vec<Unmounted> {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(json) else { return Vec::new() };
+    let mut out = Vec::new();
+    for d in v["blockdevices"].as_array().into_iter().flatten() {
+        let s = |k: &str| d[k].as_str().unwrap_or("").to_string();
+        let fstype = s("fstype");
+        let mounted = d["mountpoints"].as_array().is_some_and(|m| m.iter().any(|p| p.is_string()));
+        let kind = s("type");
+        if mounted || !MOUNTABLE.contains(&fstype.as_str()) || !(kind == "part" || kind == "disk") || SYSTEM_PARTTYPES.contains(&s("parttype").to_lowercase().as_str()) {
+            continue;
+        }
+        let label = s("label");
+        let name = if label.trim().is_empty() { tr!("Disco de {}", size_text(d["size"].as_u64().unwrap_or(0))) } else { label };
+        out.push(Unmounted { name, dev: s("path") });
+    }
+    out
+}
+
+/// "500 GB", "64 GB", "1,5 TB" (the size printed on the box: powers of 1000).
+fn size_text(bytes: u64) -> String {
+    let gb = bytes as f64 / 1e9;
+    if gb >= 1000.0 {
+        format!("{:.1} TB", gb / 1000.0).replace(".0 ", " ").replace('.', ",")
+    } else {
+        format!("{:.0} GB", gb.max(1.0))
+    }
+}
+
+/// Mounts `dev` (in /media/<user>, by udisks: an internal disk asks the admin password)
+/// and gives where; or the reason, for the user.
+pub fn mount_volume(dev: &str) -> Result<PathBuf, String> {
+    let o = std::process::Command::new("udisksctl").args(["mount", "-b", dev]).env("LC_ALL", "C").output().map_err(|e| tr!("Não foi possível usar o udisksctl: {}", e))?;
+    let out = String::from_utf8_lossy(&o.stdout);
+    // "Mounted /dev/sda1 at /media/fabio/DISCO"
+    if o.status.success()
+        && let Some((_, at)) = out.trim().split_once(" at ")
+    {
+        return Ok(PathBuf::from(at.trim_end_matches('.')));
+    }
+    let e = String::from_utf8_lossy(&o.stderr);
+    if e.contains("NotAuthorized") || e.contains("not authorized") {
+        return Err(tr!("A permissão de administrador não foi dada.").into());
+    }
+    Err(e.lines().rev().find(|l| !l.trim().is_empty()).map(|l| l.rsplit_once(": ").map_or(l, |(_, m)| m).trim().to_string()).unwrap_or_default())
+}
+
 /// Ejetar o disco montado em `mount`: desmonta todas as partições dele e desliga
 /// o aparelho. Devolve o nome do disco (para a mensagem) ou o motivo da falha.
 pub fn eject(mount: &Path) -> Result<String, String> {
@@ -267,6 +340,20 @@ pub fn eject(mount: &Path) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn unmounted_lists_the_users_disks_only() {
+        let j = r#"{"blockdevices":[
+          {"path":"/dev/sda","size":500106780160,"fstype":null,"label":null,"mountpoints":[],"type":"disk","parttype":null},
+          {"path":"/dev/sda1","size":500104691712,"fstype":"vfat","label":"DISCO DE DA","mountpoints":[],"type":"part","parttype":"ebd0a0a2-b9e5-4433-87c0-68b6b72699c7"},
+          {"path":"/dev/sdb1","size":64000000000,"fstype":"ext4","label":null,"mountpoints":[null],"type":"part","parttype":"0x83"},
+          {"path":"/dev/nvme0n1p1","size":536870912,"fstype":"vfat","label":"EFI","mountpoints":[],"type":"part","parttype":"C12A7328-F81F-11D2-BA4B-00A0C93EC93B"},
+          {"path":"/dev/nvme0n1p2","size":255000000000,"fstype":"ext4","label":"Glove","mountpoints":["/"],"type":"part","parttype":"0x83"},
+          {"path":"/dev/nvme0n1p3","size":8000000000,"fstype":"swap","label":null,"mountpoints":[],"type":"part","parttype":"0x82"},
+          {"path":"/dev/loop0","size":8000000,"fstype":"squashfs","label":null,"mountpoints":[],"type":"loop","parttype":null}]}"#;
+        let v = parse_lsblk(j);
+        assert_eq!(v.iter().map(|u| (u.name.as_str(), u.dev.as_str())).collect::<Vec<_>>(), [("DISCO DE DA", "/dev/sda1"), ("Disco de 64 GB", "/dev/sdb1")]);
+    }
+
     use super::*;
 
     #[test]
