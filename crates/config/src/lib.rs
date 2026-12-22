@@ -959,6 +959,9 @@ pub struct Monitor {
     pub dock_all: bool,
     /// A barra de menu dos monitores sem o foco (sem a janela ativa) fica esmaecida.
     pub dim_inactive: bool,
+    /// Taxa de atualização variável (VRR, FreeSync, G-Sync Compatible) nos monitores que
+    /// a têm, só com um jogo ou vídeo em tela cheia (na mesa, as animações tremeriam).
+    pub vrr: bool,
 }
 
 /// Ajustes de um monitor que não é o principal.
@@ -981,7 +984,7 @@ fn default_side() -> String {
 
 impl Default for Monitor {
     fn default() -> Self {
-        Self { output: String::new(), mode: String::new(), scale: 0.0, menu_extra: true, arrangement: default_arrangement(), side: default_side(), others: Default::default(), menubar_all: true, dock_all: true, dim_inactive: true }
+        Self { output: String::new(), mode: String::new(), scale: 0.0, menu_extra: true, arrangement: default_arrangement(), side: default_side(), others: Default::default(), menubar_all: true, dock_all: true, dim_inactive: true, vrr: false }
     }
 }
 
@@ -1013,6 +1016,9 @@ pub struct OutputInfo {
     /// Onde ele fica na mesa e o tamanho lógico: (x, y, largura, altura).
     #[serde(default)]
     pub rect: (i32, i32, i32, i32),
+    /// O monitor tem taxa de atualização variável (`vrr_capable`).
+    #[serde(default)]
+    pub vrr: bool,
 }
 
 impl OutputsInfo {
