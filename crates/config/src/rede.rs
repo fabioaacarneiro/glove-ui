@@ -149,11 +149,36 @@ pub fn connect(ssid: &str, password: Option<&str>) -> Result<(), String> {
     if password.is_none() && saved_connections().iter().any(|c| c == ssid) {
         return run(&["connection", "up", "id", ssid]);
     }
-    let mut args = vec!["device", "wifi", "connect", ssid];
-    if let Some(p) = password {
-        args.extend(["password", p]);
+    match password {
+        // The password goes in by the standard input (`--ask`), never on the command line:
+        // there any user of the computer saw it (`ps`) while nmcli ran.
+        Some(p) => run_asking(&["device", "wifi", "connect", ssid], p),
+        None => run(&["device", "wifi", "connect", ssid]),
     }
-    run(&args)
+}
+
+#[cfg(not(target_os = "freebsd"))]
+/// `nmcli --ask` with the answer (a password) written to its standard input.
+fn run_asking(args: &[&str], answer: &str) -> Result<(), String> {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut c = Command::new("nmcli")
+        .arg("--ask")
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Não foi possível usar o nmcli: {e}"))?;
+    if let Some(mut i) = c.stdin.take() {
+        let _ = writeln!(i, "{answer}");
+    }
+    let out = c.wait_with_output().map_err(|e| e.to_string())?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let err = String::from_utf8_lossy(&out.stderr);
+    Err(err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or(tr!("o NetworkManager recusou")).trim().trim_start_matches("Error: ").to_string())
 }
 
 #[cfg(not(target_os = "freebsd"))]
