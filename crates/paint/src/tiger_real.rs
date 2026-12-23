@@ -1431,3 +1431,28 @@ pub(crate) fn jangada_on(pm: &mut Canvas, x: f32, y: f32, s: f32, tile: bool) {
         pm.fill_clipped(u.ov(0.18, 0.13, 0.64, 0.3), &linear(0.0, u.py(0.13), 0.0, u.py(0.43), &[(0.0, rgba(255, 255, 255, 110)), (1.0, rgba(255, 255, 255, 0))]), disc);
     }
 }
+
+/// Glove Code: a tile of blue gel with the `</>` of code in white.
+pub(crate) fn code_app(pm: &mut Canvas, x: f32, y: f32, s: f32) {
+    let u = U { x, y, s };
+    let body = u.rr(0.1, 0.1, 0.8, 0.8, 0.19);
+    soft_shadow(pm, body.clone(), s, 1.0);
+    pm.fill(body.clone(), &linear(0.0, u.py(0.1), 0.0, u.py(0.9), &[(0.0, rgba(86, 140, 236, 255)), (0.55, rgba(40, 86, 196, 255)), (1.0, rgba(24, 52, 140, 255))]));
+    pm.stroke(body, &solid(rgba(14, 32, 92, 200)), u.lw(0.012));
+    // Gloss on the upper half.
+    pm.fill(u.rr(0.14, 0.125, 0.72, 0.34, 0.15), &linear(0.0, u.py(0.125), 0.0, u.py(0.465), &[(0.0, rgba(255, 255, 255, 120)), (1.0, rgba(255, 255, 255, 8))]));
+    let glyph = |pm: &mut Canvas, dx: f32, dy: f32, paint: &Paint, w: f32| {
+        let mut pb = PathBuilder::new();
+        pb.move_to(u.px(0.37 + dx), u.py(0.36 + dy));
+        pb.line_to(u.px(0.24 + dx), u.py(0.5 + dy));
+        pb.line_to(u.px(0.37 + dx), u.py(0.64 + dy));
+        pb.move_to(u.px(0.63 + dx), u.py(0.36 + dy));
+        pb.line_to(u.px(0.76 + dx), u.py(0.5 + dy));
+        pb.line_to(u.px(0.63 + dx), u.py(0.64 + dy));
+        pb.move_to(u.px(0.555 + dx), u.py(0.31 + dy));
+        pb.line_to(u.px(0.445 + dx), u.py(0.69 + dy));
+        pm.stroke_round(pb.finish(), paint, w);
+    };
+    glyph(pm, 0.0, 0.012, &solid(rgba(10, 26, 80, 150)), u.lw(0.07));
+    glyph(pm, 0.0, 0.0, &solid(rgba(255, 255, 255, 255)), u.lw(0.06));
+}

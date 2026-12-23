@@ -1539,6 +1539,7 @@ pub fn default_dock_apps() -> Vec<DockApp> {
 /// Apps do Glove que não ficam no Dock de saída (acham-se na Busca e na pasta Aplicativos).
 pub fn extra_apps() -> Vec<DockApp> {
     vec![
+        app("Glove Code", "code", "gcode", "glove.Code"),
         app(tr!("Vídeo"), "video", "glove-video", "glove.Video"),
         app(tr!("Registros"), "logs", "glove-console", "glove.Console"),
         app(tr!("Informações do Sistema"), "info", "glove-info", "glove.Info"),
@@ -2351,6 +2352,9 @@ const FILE_APPS: &[(&str, &str, &str, &str)] = &[
     ("glove-files", "Arquivos", "system-file-manager", "inode/directory;"),
     ("glove-view", "Visualizador", "image-x-generic", "image/png;image/jpeg;image/pjpeg;image/webp;application/pdf;"),
     ("glove-edit", "Glove Writer", "accessories-text-editor", "application/vnd.openxmlformats-officedocument.wordprocessingml.document;application/vnd.openxmlformats-officedocument.wordprocessingml.template;application/vnd.oasis.opendocument.text;application/vnd.oasis.opendocument.text-template;application/rtf;text/rtf;text/plain;text/markdown;text/x-csrc;text/x-chdr;text/x-python;text/x-shellscript;application/x-shellscript;text/x-rust;application/json;application/toml;application/xml;text/xml;text/css;text/html;"),
+    // Code: the types of the languages the Glove Code knows (the ones the Writer has
+    // stay with it when they were its already).
+    ("gcode", "Glove Code", "glove-code", "text/x-java;text/x-java-source;text/x-kotlin;text/x-groovy;text/x-gradle;text/x-scala;application/javascript;text/javascript;application/x-typescript;text/x-typescript;text/jsx;text/x-vue;text/x-svelte;text/css;text/x-scss;text/x-sass;text/x-less;text/html;application/json;application/xml;text/xml;text/x-maven+xml;application/x-yaml;application/yaml;text/x-yaml;application/toml;text/x-python;text/x-rust;text/x-go;text/x-csrc;text/x-chdr;text/x-c++src;text/x-c++hdr;text/x-sql;application/sql;text/x-shellscript;application/x-shellscript;text/markdown;text/x-properties;text/x-dockerfile;text/x-makefile;text/plain;"),
     ("glove-video", "Vídeo", "video-x-generic", "video/mp4;video/x-matroska;video/webm;video/quicktime;video/x-msvideo;video/mpeg;video/ogg;video/x-flv;video/3gpp;"),
     ("glove-fonts", "Livro de Fontes", "font-x-generic", "font/ttf;font/otf;font/collection;application/x-font-ttf;application/x-font-otf;"),
     ("glove-music", "Música", "audio-x-generic", "audio/mpeg;audio/flac;audio/ogg;audio/x-wav;audio/wav;audio/x-vorbis+ogg;"),

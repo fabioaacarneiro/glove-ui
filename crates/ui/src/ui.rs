@@ -14,6 +14,9 @@ use glove_paint::{
 
 pub type Id = u64;
 
+mod code_view;
+pub use code_view::{CodeColors, CodeLook, CodeResponse, CodeViewState, Decorate, LineStyle, Plain, Underline};
+
 /// Tipo de alerta: o ícone grande à esquerda.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AlertKind {

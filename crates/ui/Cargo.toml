@@ -14,6 +14,8 @@ libc = "0.2.191"
 zune-jpeg = "0.5.15"
 image-webp = "0.2.4"
 miniz_oxide = "0.8"
+# The text of the code editor (Ui::code_view): edits in O(log n) on files of any size.
+ropey = "1.6"
 # Desenho dos blocos de rolagem pela placa de vídeo (EGL/GLES carregados na hora).
 libloading = "0.8"
 wayland-backend = { version = "0.3", features = ["client_system", "dlopen"] }

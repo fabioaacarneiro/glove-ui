@@ -7,6 +7,8 @@ use tiny_skia::{Color, PathBuilder};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
     Terminal,
+    /// The Glove Code (the code editor and IDE).
+    Code,
     Folder,
     /// O app Arquivos: pasta de gel azul com um rosto sorrindo.
     Files,
@@ -186,6 +188,7 @@ impl Icon {
     pub fn from_name(s: &str) -> Self {
         match s {
             "terminal" => Icon::Terminal,
+            "code" | "gcode" => Icon::Code,
             "folder" => Icon::Folder,
             "files" => Icon::Files,
             "globe" | "browser" => Icon::Globe,
@@ -727,6 +730,7 @@ fn cached(fonts: &Fonts, icon: Icon, letter: Option<char>, s: f32, scale: f32) -
 fn draw_raw(pm: &mut Canvas, fonts: &Fonts, icon: Icon, x: f32, y: f32, s: f32, letter: Option<char>) {
     match icon {
         Icon::Terminal => crate::tiger_real::terminal(pm, x, y, s),
+        Icon::Code => crate::tiger_real::code_app(pm, x, y, s),
         Icon::Folder => folder(pm, x, y, s),
         Icon::Files => crate::tiger_real::files_app(pm, x, y, s),
         Icon::Globe => crate::tiger_real::compass(pm, fonts, x, y, s),
@@ -1488,6 +1492,7 @@ pub fn theme_entries() -> Vec<(Icon, &'static str, &'static [&'static str])> {
     vec![
         // Apps
         (Icon::Files, "apps", &["system-file-manager", "org.gnome.Nautilus", "nautilus", "glove-files"]),
+        (Icon::Code, "apps", &["glove-code", "gcode"]),
         (Icon::Terminal, "apps", &["utilities-terminal", "org.gnome.Terminal", "org.gnome.Ptyxis", "org.gnome.Console", "glove-term"]),
         // The Browser (the Firefox, by the glove-browser) is the compass; the Jangada, being
         // developed apart, has only its own name.

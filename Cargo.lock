@@ -493,7 +493,7 @@ dependencies = [
 
 [[package]]
 name = "glove-config"
-version = "0.2.183"
+version = "0.2.185"
 dependencies = [
  "glove-i18n",
  "libc",
@@ -504,11 +504,11 @@ dependencies = [
 
 [[package]]
 name = "glove-i18n"
-version = "0.2.183"
+version = "0.2.185"
 
 [[package]]
 name = "glove-paint"
-version = "0.2.183"
+version = "0.2.185"
 dependencies = [
  "ab_glyph",
  "glove-i18n",
@@ -523,7 +523,7 @@ dependencies = [
 
 [[package]]
 name = "glove-ui"
-version = "0.2.183"
+version = "0.2.185"
 dependencies = [
  "glib-unix",
  "glove-config",
@@ -533,6 +533,7 @@ dependencies = [
  "libc",
  "libloading",
  "miniz_oxide 0.8.9",
+ "ropey",
  "smithay-client-toolkit",
  "wayland-backend",
  "wayland-protocols",
@@ -958,6 +959,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ropey"
+version = "1.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "93411e420bcd1a75ddd1dc3caf18c23155eda2c090631a85af21ba19e97093b5"
+dependencies = [
+ "smallvec",
+ "str_indices",
+]
+
+[[package]]
 name = "roxmltree"
 version = "0.20.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1115,6 +1126,12 @@ dependencies = [
  "xkbcommon",
  "xkeysym",
 ]
+
+[[package]]
+name = "str_indices"
+version = "0.4.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d08889ec5408683408db66ad89e0e1f93dff55c73a4ccc71c427d5b277ee47e6"
 
 [[package]]
 name = "strict-num"
