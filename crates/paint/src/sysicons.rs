@@ -213,6 +213,12 @@ fn size_distance(d: &Dir, px: u32, full: bool) -> u32 {
     }
 }
 
+/// An icon file (PNG, SVG or XPM) as a square image of `px` pixels: the icon of an app that
+/// is not installed yet (inside a package).
+pub fn rasterize_file(path: &Path, px: u32) -> Option<Pixmap> {
+    rasterize(path, px)
+}
+
 fn rasterize(path: &Path, px: u32) -> Option<Pixmap> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
     if ext == "svg" {
