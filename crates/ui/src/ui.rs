@@ -3322,16 +3322,21 @@ impl<'a> Ui<'a> {
             self.set_enabled(false);
             return None;
         }
-        self.alert_impl(kind, title, text, buttons, true)
+        self.alert_impl(kind, title, text, buttons, true, None)
     }
 
     /// Alerta que ocupa a janela inteira (janela própria de alerta, como a de
     /// Desligar): sem folha nem fundo escurecido, e a janela toma a altura do texto.
     pub fn alert_window(&mut self, kind: AlertKind, title: &str, text: &str, buttons: &[&str]) -> Option<usize> {
-        self.alert_impl(kind, title, text, buttons, false)
+        self.alert_impl(kind, title, text, buttons, false, None)
     }
 
-    fn alert_impl(&mut self, kind: AlertKind, title: &str, text: &str, buttons: &[&str], sheet: bool) -> Option<usize> {
+    /// The same, with a check box under the text ("Sempre confiar neste aplicativo").
+    pub fn alert_window_check(&mut self, kind: AlertKind, title: &str, text: &str, check: &str, value: &mut bool, buttons: &[&str]) -> Option<usize> {
+        self.alert_impl(kind, title, text, buttons, false, Some((check, value)))
+    }
+
+    fn alert_impl(&mut self, kind: AlertKind, title: &str, text: &str, buttons: &[&str], sheet: bool, check: Option<(&str, &mut bool)>) -> Option<usize> {
         // Avisos e erros tocam o alerta do painel Som uma vez ao aparecer.
         if matches!(kind, AlertKind::Caution | AlertKind::Stop) && self.mem.alert_sounded.as_deref() != Some(title) {
             self.mem.alert_sounded = Some(title.to_string());
@@ -3352,7 +3357,9 @@ impl<'a> Ui<'a> {
         let title_lines = wrap_lines(self.fonts, title, 13.0, true, tw);
         let text_lines = if text.is_empty() { Vec::new() } else { wrap_lines(self.fonts, text, 11.0, false, tw) };
         let text_h = title_lines.len() as f32 * 17.0 + if text_lines.is_empty() { 0.0 } else { 6.0 + text_lines.len() as f32 * 15.0 };
-        let natural = (16.0 + text_h.max(ICON - 4.0) + 20.0 + CONTROL_H + 16.0).round();
+        const CHECK_H: f32 = 26.0;
+        let check_h = if check.is_some() { CHECK_H } else { 0.0 };
+        let natural = (16.0 + text_h.max(ICON - 4.0) + check_h + 20.0 + CONTROL_H + 16.0).round();
         if !sheet {
             self.set_window_size(w, natural, false);
             self.c.fill_rect(0.0, 0.0, w, h, &solid(self.theme.body_b));
@@ -3410,6 +3417,12 @@ impl<'a> Ui<'a> {
             0.5
         };
         let by = sh - 16.0 - CONTROL_H;
+        if let Some((label, value)) = check {
+            let cy = (16.0 + text_h.max(ICON - 4.0) + 8.0).min(by - CHECK_H);
+            self.area(Rect::new(tx, cy, tw, CHECK_H), |ui| {
+                ui.checkbox(value, label);
+            });
+        }
         let widths: Vec<f32> = buttons.iter().map(|b| (self.fonts.measure(b, TEXT, false) + 32.0).max(80.0).ceil()).collect();
         let mut x = sx + sw - 20.0;
         let mut rects = vec![Rect::new(0.0, 0.0, 0.0, 0.0); buttons.len()];
