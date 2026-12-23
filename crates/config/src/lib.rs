@@ -945,8 +945,8 @@ pub struct Monitor {
     /// imagem) ou "single" (só o principal).
     #[serde(default = "default_arrangement")]
     pub arrangement: String,
-    /// Onde ficam os outros monitores, vistos do principal: "right",
-    /// "left" ou "below".
+    /// Onde ficam os outros monitores, vistos do principal: "right", "left",
+    /// "above" ou "below" (o de cada um em `others`, quando tem).
     #[serde(default = "default_side")]
     pub side: String,
     /// Resolução e escala dos outros monitores (os que não são o principal), pelo
@@ -962,6 +962,11 @@ pub struct Monitor {
     /// Taxa de atualização variável (VRR, FreeSync, G-Sync Compatible) nos monitores que
     /// a têm, só com um jogo ou vídeo em tela cheia (na mesa, as animações tremeriam).
     pub vrr: bool,
+    /// The monitors Glove has seen (by `OutputInfo::id`): one not here, connected, asks where
+    /// it goes. Empty before the first session that knows of it: the ones connected then
+    /// count as seen.
+    #[serde(default)]
+    pub seen: Vec<String>,
 }
 
 /// Ajustes de um monitor que não é o principal.
@@ -972,6 +977,9 @@ pub struct OtherMonitor {
     pub mode: String,
     /// 0 = automática.
     pub scale: f64,
+    /// Where it is, seen from the main one: "right", "left", "above" or "below"; empty = the
+    /// general `side`.
+    pub side: String,
 }
 
 fn default_arrangement() -> String {
@@ -982,9 +990,16 @@ fn default_side() -> String {
     "right".into()
 }
 
+impl Monitor {
+    /// Where the monitor `name` is, seen from the main one.
+    pub fn side_of(&self, name: &str) -> &str {
+        self.others.get(name).map(|o| o.side.as_str()).filter(|s| !s.is_empty()).unwrap_or(&self.side)
+    }
+}
+
 impl Default for Monitor {
     fn default() -> Self {
-        Self { output: String::new(), mode: String::new(), scale: 0.0, menu_extra: true, arrangement: default_arrangement(), side: default_side(), others: Default::default(), menubar_all: true, dock_all: true, dim_inactive: true, vrr: false }
+        Self { output: String::new(), mode: String::new(), scale: 0.0, menu_extra: true, arrangement: default_arrangement(), side: default_side(), others: Default::default(), menubar_all: true, dock_all: true, dim_inactive: true, vrr: false, seen: Vec::new() }
     }
 }
 
@@ -1003,6 +1018,13 @@ pub struct OutputsInfo {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct OutputInfo {
     pub name: String,
+    /// Who the monitor is, from its EDID (maker, model and serial), or the connector when it
+    /// does not say: the same monitor on another port is the same one.
+    #[serde(default)]
+    pub id: String,
+    /// The monitor's own name (EDID), e.g. "DELL U2720Q"; empty if it does not say.
+    #[serde(default)]
+    pub model: String,
     pub description: String,
     /// Tamanho físico em mm.
     pub size_mm: (u32, u32),
