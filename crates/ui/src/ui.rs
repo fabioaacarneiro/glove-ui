@@ -3152,8 +3152,10 @@ impl<'a> Ui<'a> {
         let (_, used) = self.area_size(Rect::new(b.x + 18.0, b.y + SEGMENT_H / 2.0 + 14.0, b.w - 36.0, b.h - SEGMENT_H / 2.0 - 24.0), f);
         let excess = fit(used) - asked;
         if self.mem.tab_content.insert((id, set, shown), excess).is_none_or(|e| (e - excess).abs() > 0.5) && fit(used) > height + 0.5 {
-            // It did not fit: one more frame with the box tall enough.
-            self.wake_after(std::time::Duration::ZERO);
+            // It did not fit: the frame again, with the box tall enough, before it is shown
+            // (a frame later, the window was seen too short and then grew: it shook as it
+            // opened, the Keyboard pane in Preferences).
+            self.redraw = true;
         }
         changed
     }
