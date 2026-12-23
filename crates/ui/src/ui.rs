@@ -3123,6 +3123,16 @@ impl<'a> Ui<'a> {
     /// much each tab passed `height`, so content that grows with `height` (a list taking
     /// the room a bigger window gives) keeps no room once the window is smaller again.
     pub fn tab_box(&mut self, value: &mut usize, labels: &[&str], height: f32, f: impl FnOnce(&mut Self)) -> bool {
+        self.tab_box_grow(value, labels, height, 0.0, f).0
+    }
+
+    /// The same, in a window that was made taller than the pane: `height` is the box's own
+    /// height and `grow` the room to spare it may take. A content taller than `height` is
+    /// measured against `height` (not against the room taken, which changes with the
+    /// window: measured so, the box and the window corrected each other without end, the
+    /// Keyboard pane shook). Returns also how much of `grow` the box took beyond what its
+    /// content needs (what the window may give back).
+    pub fn tab_box_grow(&mut self, value: &mut usize, labels: &[&str], height: f32, grow: f32, f: impl FnOnce(&mut Self)) -> (bool, f32) {
         let id = self.next_id();
         let set = {
             use std::hash::{Hash, Hasher};
@@ -3134,7 +3144,8 @@ impl<'a> Ui<'a> {
         let fit = |h: f32| SEGMENT_H + 28.0 + h;
         let more = self.mem.tab_content.iter().filter(|((i, l, _), _)| *i == id && *l == set).fold(0.0_f32, |m, (_, &e)| m.max(e));
         let asked = height;
-        let height = asked + more;
+        let height = asked + more.max(grow.max(0.0));
+        let taken = (height - asked - more).max(0.0);
         let w = self.available_width();
         let (x0, y0) = self.cursor();
         let r = self.alloc(w, height);
@@ -3157,7 +3168,7 @@ impl<'a> Ui<'a> {
             // opened, the Keyboard pane in Preferences).
             self.redraw = true;
         }
-        changed
+        (changed, taken)
     }
 
     /// Item de barra de ferramentas: ícone com o nome embaixo (Arquivos, Preferências).
