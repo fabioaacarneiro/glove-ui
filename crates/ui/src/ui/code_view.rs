@@ -365,6 +365,8 @@ pub struct CodeResponse {
     /// Where the text at the end of each line was drawn (window coordinates), for the app to
     /// take its clicks (a code lens).
     pub eol_rects: Vec<(usize, Rect)>,
+    /// The text pasted this frame with one cursor (chars, from–to): for the app to format it.
+    pub pasted: Option<(usize, usize)>,
 }
 
 impl CodeViewState {
@@ -666,7 +668,12 @@ impl Ui<'_> {
         if focused {
             if let Some((pid, text)) = self.mem.paste_in.take() {
                 if pid == id {
+                    let one = doc.sels().len() == 1;
+                    let from = doc.primary_sel().start();
                     doc.paste(&text);
+                    if one {
+                        resp.pasted = Some((from, doc.primary_sel().head));
+                    }
                 } else {
                     self.mem.paste_in = Some((pid, text));
                 }
