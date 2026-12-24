@@ -660,7 +660,7 @@ impl Ui<'_> {
         }
 
         // ---------------- Keyboard ----------------
-        let focused = self.mem.focus == Some(id) && !self.blocked() && !st.inactive;
+        let focused = self.mem.focus == Some(id) && !self.keys_blocked() && !st.inactive;
         resp.focused = focused;
         let page = ((r.h / lh) as isize - 2).max(1);
         if focused {

@@ -1111,6 +1111,13 @@ impl<'a> Ui<'a> {
         self.captured || self.disabled || self.reserved || self.sheet_blocked || self.clip_blocked
     }
 
+    /// The keyboard does not reach the widgets (a popup, a sheet over them, disabled). An area
+    /// reserved for a menu only stops the mouse: the mouse resting on the completion list
+    /// still lets the editor under it take the keys.
+    pub(crate) fn keys_blocked(&self) -> bool {
+        self.captured || self.disabled || self.sheet_blocked
+    }
+
     /// Liga ou desliga os controles seguintes; desligados, aparecem apagados
     /// (diferente de `set_enabled`, que só ignora os cliques, como atrás de uma folha).
     pub fn set_active(&mut self, on: bool) {
