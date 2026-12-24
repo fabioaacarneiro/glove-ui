@@ -58,7 +58,7 @@ impl CodeColors {
             bracket: rgba(150, 156, 166, 255),
             sticky_bg: rgba(250, 250, 252, 255),
             slider: rgba(100, 110, 130, 40),
-            link_bg: rgba(0, 110, 230, 28),
+            link_bg: rgba(0, 110, 230, 46),
             link: rgba(0, 102, 214, 255),
         }
     }
@@ -80,7 +80,7 @@ impl CodeColors {
             bracket: rgba(120, 126, 136, 255),
             sticky_bg: rgba(34, 35, 39, 255),
             slider: rgba(200, 210, 230, 34),
-            link_bg: rgba(90, 160, 255, 40),
+            link_bg: rgba(90, 160, 255, 60),
             link: rgba(110, 175, 255, 255),
         }
     }
@@ -868,15 +868,6 @@ impl Ui<'_> {
                     self.c.fill_rect(cx(a), y, cx(b) - cx(a), lh, &solid(*col));
                 }
             }
-            // The name under Ctrl+mouse.
-            if let Some((la, lb)) = st.link {
-                let (a, b) = (la.max(ls + ra).saturating_sub(ls), lb.min(ls + rb).saturating_sub(ls));
-                if la >= ls && lb <= le && a < b {
-                    let (xa, xb) = (cx(a), cx(b));
-                    self.c.fill(rrect(xa - 1.0, y + 1.0, xb - xa + 2.0, lh - 2.0, 3.0), &solid(c.link_bg));
-                    self.c.fill_rect(xa, (y + lh - 3.0).round(), xb - xa, 1.0, &solid(c.link));
-                }
-            }
             // Other places of the word.
             if let Some(w) = &word {
                 let wl: Vec<char> = w.chars().collect();
@@ -894,6 +885,15 @@ impl Ui<'_> {
                         }
                         i += 1;
                     }
+                }
+            }
+            // The name under Ctrl+mouse (over the marks of the other places, which would hide it).
+            if let Some((la, lb)) = st.link {
+                let (a, b) = (la.max(ls + ra).saturating_sub(ls), lb.min(ls + rb).saturating_sub(ls));
+                if la >= ls && lb <= le && a < b {
+                    let (xa, xb) = (cx(a), cx(b));
+                    self.c.fill(rrect(xa - 1.0, y + 1.0, xb - xa + 2.0, lh - 2.0, 3.0), &solid(c.link_bg));
+                    self.c.fill_rect(xa, (y + lh - 3.0).round(), xb - xa, 1.0, &solid(c.link));
                 }
             }
             // The pair of brackets.
