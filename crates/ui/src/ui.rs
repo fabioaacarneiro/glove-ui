@@ -1489,6 +1489,12 @@ impl<'a> Ui<'a> {
         self.mem.open_windows.push((id, opts, true));
     }
 
+    /// Brings the app to the front (its windows go up and the top one takes the keyboard): for
+    /// a request that came from another program (`gcode pasta` going to the open window).
+    pub fn bring_to_front(&mut self) {
+        self.mem.glove_cmds.push("FRENTE".to_string());
+    }
+
     /// Pede ao Glove para mostrar um protetor de tela agora (botão Testar).
     pub fn request_screensaver(&mut self, kind: &str) {
         self.mem.glove_cmds.push(format!("PROTETOR\t{kind}"));
@@ -2737,6 +2743,12 @@ impl<'a> Ui<'a> {
     /// Algum campo de texto está com o cursor?
     pub fn has_focus(&self) -> bool {
         self.mem.focus.is_some()
+    }
+
+    /// Who has the keyboard, as an opaque token: compare it before and after drawing a field
+    /// to know whether that field had it (an Escape in it lets the keyboard go).
+    pub fn focus_token(&self) -> Option<u64> {
+        self.mem.focus
     }
 
     /// O teclado está num widget do sistema dentro da janela (backend GTK), não no kit.

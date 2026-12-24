@@ -95,6 +95,10 @@ pub struct CodeDoc {
     line_copy: Option<String>,
     /// Asks the view to scroll to the primary cursor.
     pub reveal: bool,
+    /// The pairs that close by themselves as the user types the opening one (empty: none).
+    pub pairs: Vec<(char, char)>,
+    /// Tab right before a closing bracket or quote jumps over it (Tab Out).
+    pub tab_out: bool,
 }
 
 impl Default for CodeDoc {
@@ -102,6 +106,12 @@ impl Default for CodeDoc {
         Self::new("")
     }
 }
+
+/// The pairs of most languages.
+pub const DEFAULT_PAIRS: [(char, char); 6] = [('(', ')'), ('[', ']'), ('{', '}'), ('"', '"'), ('\'', '\''), ('`', '`')];
+
+/// What Tab Out jumps over.
+const CLOSERS: [char; 8] = [')', ']', '}', '>', '"', '\'', '`', ';'];
 
 fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
@@ -135,6 +145,8 @@ impl CodeDoc {
             pending: Vec::new(),
             line_copy: None,
             reveal: false,
+            pairs: DEFAULT_PAIRS.to_vec(),
+            tab_out: true,
         }
     }
 
@@ -584,6 +596,85 @@ impl CodeDoc {
         let kind = if text.chars().count() == 1 { EditKind::Type } else { EditKind::Other };
         self.edit_each(kind, |_, _, s| (s.start(), s.end(), text.to_string()));
     }
+    /// Types one char, with the pairs: an opening one closes by itself (where the next char
+    /// lets it), a selection is wrapped, a closing one already right after the cursor is typed
+    /// over. Without pairs, it just goes in.
+    pub fn type_char(&mut self, c: char) {
+        if self.pairs.is_empty() {
+            self.insert(&c.to_string());
+            return;
+        }
+        let open = self.pairs.iter().find(|p| p.0 == c).copied();
+        let closes = self.pairs.iter().any(|p| p.1 == c);
+        // Wrap the selections (all of them must have text).
+        if let Some((o, cl)) = open {
+            if self.sels.iter().all(|s| !s.is_empty()) {
+                let mut edits = Vec::new();
+                let mut after = Vec::new();
+                let mut delta = 0usize;
+                for s in &self.sels {
+                    let inner = self.slice(s.start(), s.end());
+                    edits.push((s.start(), s.end(), format!("{o}{inner}{cl}")));
+                    let n = inner.chars().count();
+                    after.push(Sel::new(s.start() + delta + 1, s.start() + delta + 1 + n));
+                    delta += 2;
+                }
+                self.apply_edits_then(edits, after);
+                return;
+            }
+        }
+        let pairs = self.pairs.clone();
+        let paired = std::cell::RefCell::new(Vec::new());
+        self.edit_each(EditKind::Type, |d, i, s| {
+            let p = s.head;
+            let next = d.char_at(s.end());
+            let prev = if s.start() > 0 { d.char_at(s.start() - 1) } else { None };
+            // Typing the closing one that is already there: over it.
+            if s.is_empty() && closes && next == Some(c) {
+                return (p, p + 1, c.to_string());
+            }
+            if let Some((o, cl)) = open.filter(|_| s.is_empty()) {
+                let quote = o == cl;
+                // Closes before a space, the end of the line or a closing char; a quote not
+                // right after a word (it's an apostrophe) nor before one.
+                let room = next.is_none_or(|n| n.is_whitespace() || pairs.iter().any(|q| q.1 == n && q.0 != q.1) || ",;:.".contains(n));
+                let after_word = prev.is_some_and(|ch| is_word(ch) || ch == o);
+                if room && !(quote && after_word) {
+                    paired.borrow_mut().push(i);
+                    return (p, p, format!("{o}{cl}"));
+                }
+            }
+            (s.start(), s.end(), c.to_string())
+        });
+        // After an inserted pair the cursor goes between the two.
+        let paired = paired.into_inner();
+        if !paired.is_empty() {
+            for i in paired {
+                if let Some(s) = self.sels.get_mut(i) {
+                    *s = Sel::cursor(s.head - 1);
+                }
+            }
+            if let Some(t) = self.undo.last_mut() {
+                t.after = self.sels.clone();
+            }
+        }
+    }
+
+    /// Tab Out: every cursor is right before a closing char; they jump over it. False (nothing
+    /// done) otherwise.
+    pub fn tab_out(&mut self) -> bool {
+        if !self.tab_out || self.sels.iter().any(|s| !s.is_empty()) {
+            return false;
+        }
+        if !self.sels.iter().all(|s| self.char_at(s.head).is_some_and(|c| CLOSERS.contains(&c))) {
+            return false;
+        }
+        self.sels = self.sels.iter().map(|s| Sel::cursor(s.head + 1)).collect();
+        self.normalize();
+        self.break_undo();
+        true
+    }
+
     /// Enter: a line break with the indent of the line (and one more after an opening
     /// bracket or a colon).
     pub fn newline(&mut self) {
@@ -614,8 +705,12 @@ impl CodeDoc {
             "\t".into()
         }
     }
-    /// Tab: indents the selected lines, or inserts up to the next tab stop.
+    /// Tab: Tab Out before a closing char, indents the selected lines, or inserts up to the
+    /// next tab stop.
     pub fn tab(&mut self) {
+        if self.tab_out() {
+            return;
+        }
         if self.sels.iter().any(|s| self.line_of(s.start()) != self.line_of(s.end())) {
             self.indent_lines(true);
             return;
@@ -708,6 +803,12 @@ impl CodeDoc {
             }
             if word {
                 return (d.word_left(p), p, String::new());
+            }
+            // Between an empty pair, both go.
+            if let (Some(a), Some(b)) = (d.char_at(p - 1), d.char_at(p)) {
+                if d.pairs.iter().any(|q| q.0 == a && q.1 == b) {
+                    return (p - 1, p + 1, String::new());
+                }
             }
             // In the leading spaces, a backspace takes back one indent level.
             let line = d.line_of(p);
@@ -1073,6 +1174,48 @@ impl CodeDoc {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn typed(text: &str, at: usize, keys: &str) -> (String, usize) {
+        let mut d = CodeDoc::new(text);
+        d.set_cursor(at, false);
+        for c in keys.chars() {
+            match c {
+                '\t' => d.tab(),
+                '\u{8}' => d.backspace(false),
+                c => d.type_char(c),
+            }
+        }
+        (d.text(), d.primary_sel().head)
+    }
+
+    #[test]
+    fn pairs_close_and_tab_out() {
+        // foo( → foo(|)
+        assert_eq!(typed("foo", 3, "("), ("foo()".into(), 4));
+        // in|) + Tab → in)|
+        assert_eq!(typed("f(in)", 4, "\t"), ("f(in)".into(), 5));
+        // Typing the closing one over it.
+        assert_eq!(typed("", 0, "(a)"), ("(a)".into(), 3));
+        // A quote after a word is an apostrophe.
+        assert_eq!(typed("don", 3, "'"), ("don'".into(), 4));
+        // Not before a word.
+        assert_eq!(typed("x", 0, "("), ("(x".into(), 1));
+        // Backspace in an empty pair takes both.
+        assert_eq!(typed("", 0, "[\u{8}"), ("".into(), 0));
+        // Tab with nothing to jump: indents.
+        assert_eq!(typed("a", 0, "\t"), ("    a".into(), 4));
+        // Nested: ((|)) Tab Tab → (())|.
+        assert_eq!(typed("", 0, "((\t\t"), ("(())".into(), 4));
+    }
+
+    #[test]
+    fn pairs_wrap_the_selection() {
+        let mut d = CodeDoc::new("nome");
+        d.set_sels(vec![Sel::new(0, 4)]);
+        d.type_char('"');
+        assert_eq!(d.text(), "\"nome\"");
+        assert_eq!((d.primary_sel().start(), d.primary_sel().end()), (1, 5));
+    }
 
     /// A document from a text with `|` marking the cursors.
     fn doc(marked: &str) -> CodeDoc {

@@ -334,7 +334,7 @@ impl Ui<'_> {
                 let typed: String = self.input.text.chars().filter(|c| !c.is_control()).collect();
                 if !typed.is_empty() {
                     for ch in typed.chars() {
-                        doc.insert(&ch.to_string());
+                        doc.type_char(ch);
                     }
                     resp.typed = typed;
                 }
