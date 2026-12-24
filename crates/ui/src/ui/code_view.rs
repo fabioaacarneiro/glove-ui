@@ -837,7 +837,8 @@ impl Ui<'_> {
         let brackets = if look.bracket_match && primary.is_empty() && doc.sels().len() == 1 { doc.matching_bracket(primary.head) } else { None };
         // The block of the cursor, for its guide: (first line, last line, guide column).
         let active_guide = if look.indent_guides { cursor_block(doc, cur_line) } else { None };
-        let mut eol_right: Vec<(f32, String, Color)> = Vec::new();
+        // (row top, text, color, where the text of the line ends).
+        let mut eol_right: Vec<(f32, String, Color, f32)> = Vec::new();
         let mut loaded: Option<LoadedLine> = None;
         for ri in first..last {
             let row = st.map.row(ri);
@@ -980,7 +981,8 @@ impl Ui<'_> {
                 // Text at the end of the line.
                 if let Some((t, col)) = &style.eol {
                     if style.eol_right {
-                        eol_right.push((y, t.clone(), *col));
+                        let extra = if doc.is_folded(line) { 4.5 * cw } else { 0.0 };
+                        eol_right.push((y, t.clone(), *col, cx(n) + extra));
                     } else {
                         let extra = if doc.is_folded(line) { 4.5 * cw } else { 0.0 };
                         let ex = cx(n) + 3.0 * cw + extra;
@@ -1021,12 +1023,18 @@ impl Ui<'_> {
                 self.c.fill_rect(r.x + numbers_w - 4.0, y, 3.0, lh, &solid(m));
             }
         }
-        // Right-aligned line ends (diagnostics), over the text, with a backing.
-        for (y, t, col) in eol_right {
+        // Right-aligned line ends (diagnostics), after the text of the line, never over it:
+        // cut with "…" when the line leaves little room, left out when it leaves none.
+        for (y, t, col, end) in eol_right {
+            let right = text_r.x + text_r.w - 2.0 * TEXT_PAD;
+            let from = end.max(text_r.x) + 4.0 * cw;
+            let room = right - from;
+            if room < 8.0 * cw {
+                continue;
+            }
+            let t = font.ellipsize(&t, px * 0.92, false, room);
             let w = font.measure(&t, px * 0.92, false);
-            let x = (text_r.x + text_r.w - w - 2.0 * TEXT_PAD).max(text_r.x + text_r.w * 0.4);
-            self.c.fill_rect(x - TEXT_PAD, y, w + 2.0 * TEXT_PAD, lh, &solid(c.bg));
-            font.draw(self.c, &t, x, y + ((lh - px * 1.17) / 2.0).max(0.0) + ascent, px * 0.92, false, col);
+            font.draw(self.c, &t, right - w, y + ((lh - px * 1.17) / 2.0).max(0.0) + ascent, px * 0.92, false, col);
         }
         if cur_row < first || cur_row >= last {
             resp.cursor_xy = (-1000.0, -1000.0);
