@@ -362,6 +362,9 @@ pub struct CodeResponse {
     pub line_y: Vec<(usize, f32)>,
     /// Typed text this frame (for the completion to follow).
     pub typed: String,
+    /// Where the text at the end of each line was drawn (window coordinates), for the app to
+    /// take its clicks (a code lens).
+    pub eol_rects: Vec<(usize, Rect)>,
 }
 
 impl CodeViewState {
@@ -980,7 +983,9 @@ impl Ui<'_> {
                         eol_right.push((y, t.clone(), *col));
                     } else {
                         let extra = if doc.is_folded(line) { 4.5 * cw } else { 0.0 };
-                        font.draw(self.c, t, cx(n) + 3.0 * cw + extra, base, px * 0.92, false, *col);
+                        let ex = cx(n) + 3.0 * cw + extra;
+                        font.draw(self.c, t, ex, base, px * 0.92, false, *col);
+                        resp.eol_rects.push((line, Rect::new(ex, y, font.measure(t, px * 0.92, false), lh)));
                     }
                 }
             }
