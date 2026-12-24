@@ -2,4 +2,4 @@
 //! ([`CodeLook`], [`Decor`]). The view itself is [`crate::Ui::code_view`].
 
 mod doc;
-pub use doc::{Change, CodeDoc, EditKind, Sel, DEFAULT_PAIRS};
+pub use doc::{parse_snippet, Change, CodeDoc, EditKind, ParsedSnippet, Sel, SnippetSession, DEFAULT_PAIRS};

@@ -88,6 +88,8 @@ pub struct CodeDoc {
     /// Cells of a tab, and whether Tab inserts spaces.
     pub tab_size: usize,
     pub soft_tabs: bool,
+    /// Pasting lines moves them to the cursor's indent (`auto_indent_on_paste`).
+    pub paste_reindent: bool,
     /// The changes not yet taken by [`CodeDoc::take_changes`] (for the language servers).
     pending: Vec<Change>,
     /// The text of the last copy without a selection (a whole line): pasting it back puts
@@ -99,7 +101,21 @@ pub struct CodeDoc {
     pub pairs: Vec<(char, char)>,
     /// Tab right before a closing bracket or quote jumps over it (Tab Out).
     pub tab_out: bool,
+    /// The snippet being filled (Tab goes to its next field).
+    pub snippet: Option<ops::SnippetSession>,
+    /// Folded regions: (end of the header line, end of the last hidden line), following the edits.
+    pub(crate) folds: Vec<(usize, usize)>,
+    /// Bookmarks: the starts of their lines.
+    pub(crate) marks: Vec<usize>,
+    /// The growths of the selection (before, after), for shrinking back.
+    grown: Vec<(Vec<Sel>, Vec<Sel>)>,
+    /// The cursors before each move (Ctrl+U).
+    cursor_history: Vec<Vec<Sel>>,
 }
+
+#[path = "ops.rs"]
+mod ops;
+pub use ops::{parse_snippet, ParsedSnippet, SnippetSession};
 
 impl Default for CodeDoc {
     fn default() -> Self {
@@ -142,11 +158,17 @@ impl CodeDoc {
             next_txn: 1,
             tab_size: 4,
             soft_tabs: true,
+            paste_reindent: true,
             pending: Vec::new(),
             line_copy: None,
             reveal: false,
             pairs: DEFAULT_PAIRS.to_vec(),
             tab_out: true,
+            snippet: None,
+            folds: Vec::new(),
+            marks: Vec::new(),
+            grown: Vec::new(),
+            cursor_history: Vec::new(),
         }
     }
 
@@ -220,7 +242,7 @@ impl CodeDoc {
     pub fn slice(&self, a: usize, b: usize) -> String {
         self.rope.slice(a.min(self.len())..b.min(self.len())).to_string()
     }
-    fn char_at(&self, pos: usize) -> Option<char> {
+    pub fn char_at(&self, pos: usize) -> Option<char> {
         (pos < self.len()).then(|| self.rope.char(pos))
     }
 
@@ -558,6 +580,7 @@ impl CodeDoc {
             changes.push(Change { start: *a, removed, inserted: t.clone() });
         }
         self.pending.extend(changes.iter().cloned());
+        self.track(&changes);
         self.sels = after.clone();
         self.primary = self.primary.min(self.sels.len() - 1);
         self.normalize();
@@ -679,7 +702,8 @@ impl CodeDoc {
     /// bracket or a colon).
     pub fn newline(&mut self) {
         let unit = self.indent_unit();
-        self.edit_each(EditKind::Other, |d, _, s| {
+        let split = std::cell::RefCell::new(Vec::new());
+        self.edit_each(EditKind::Other, |d, i, s| {
             let line = d.line_of(s.start());
             let ls = d.line_start(line);
             let mut indent = String::new();
@@ -691,11 +715,31 @@ impl CodeDoc {
                 }
             }
             let prev = d.rope.slice(ls..s.start()).to_string().chars().rev().find(|c| !c.is_whitespace());
+            let base = indent.clone();
             if matches!(prev, Some('{' | '(' | '[' | ':')) {
                 indent.push_str(&unit);
+                // Between a pair (`{|}`): the closing one goes to its own line below.
+                let next = d.char_at(s.end());
+                let pair = matches!((prev, next), (Some('{'), Some('}')) | (Some('('), Some(')')) | (Some('['), Some(']')));
+                if pair {
+                    split.borrow_mut().push((i, base.chars().count() + 1));
+                    return (s.start(), s.end(), format!("\n{indent}\n{base}"));
+                }
             }
             (s.start(), s.end(), format!("\n{indent}"))
         });
+        // The cursor stays on the middle line, not after the closing one.
+        let split = split.into_inner();
+        if !split.is_empty() {
+            for (i, back) in split {
+                if let Some(s) = self.sels.get_mut(i) {
+                    *s = Sel::cursor(s.head - back);
+                }
+            }
+            if let Some(t) = self.undo.last_mut() {
+                t.after = self.sels.clone();
+            }
+        }
     }
     /// What one level of indent is in this document.
     pub fn indent_unit(&self) -> String {
@@ -708,7 +752,7 @@ impl CodeDoc {
     /// Tab: Tab Out before a closing char, indents the selected lines, or inserts up to the
     /// next tab stop.
     pub fn tab(&mut self) {
-        if self.tab_out() {
+        if self.snippet_next(false) || self.tab_out() {
             return;
         }
         if self.sels.iter().any(|s| self.line_of(s.start()) != self.line_of(s.end())) {
@@ -874,6 +918,53 @@ impl CodeDoc {
         }
         text
     }
+    /// The lines pasted, moved to the indent of the cursor's line: the block keeps its shape,
+    /// its least indented line goes where the cursor is (as the VS Code and the Zed do).
+    fn reindent_paste(&self, parts: &[&str]) -> String {
+        let tab = self.tab_size.max(1);
+        let cols = |l: &str| {
+            let mut c = 0;
+            for ch in l.chars() {
+                match ch {
+                    ' ' => c += 1,
+                    '\t' => c += tab - c % tab,
+                    _ => break,
+                }
+            }
+            c
+        };
+        let lead = |l: &str| l.chars().take_while(|c| *c == ' ' || *c == '\t').count();
+        let start = self.primary_sel().start();
+        let ls = self.line_start(self.line_of(start));
+        let before: String = self.rope.slice(ls..start).to_string();
+        let blank_before = before.chars().all(|c| c == ' ' || c == '\t');
+        let line_text: String = self.line_text(self.line_of(start)).to_string();
+        let base = if blank_before { cols(&before) } else { cols(&line_text) };
+        // The first line counts when it came whole (with its indent) and lands on a blank start.
+        let first_whole = blank_before && lead(parts[0]) > 0;
+        let counted = parts.iter().enumerate().filter(|(i, l)| (*i > 0 || first_whole) && !l.trim().is_empty());
+        let Some(common) = counted.map(|(_, l)| cols(l)).min() else { return parts.join("\n") };
+        let make = |n: usize| if self.soft_tabs { " ".repeat(n) } else { "\t".repeat(n / tab) + &" ".repeat(n % tab) };
+        let mut out = String::new();
+        for (i, l) in parts.iter().enumerate() {
+            if i > 0 {
+                out.push('\n');
+            }
+            let rest = &l[l.char_indices().nth(lead(l)).map_or(l.len(), |(b, _)| b)..];
+            if i == 0 {
+                // Where the cursor is: only its own text.
+                out.push_str(if blank_before { rest } else { l });
+                continue;
+            }
+            if l.trim().is_empty() {
+                continue;
+            }
+            out.push_str(&make(base + cols(l).saturating_sub(common)));
+            out.push_str(rest);
+        }
+        out
+    }
+
     pub fn paste(&mut self, text: &str) {
         let text = text.replace("\r\n", "\n");
         if self.line_copy.as_deref() == Some(text.as_str()) && self.sels.iter().all(|s| s.is_empty()) {
@@ -890,6 +981,11 @@ impl CodeDoc {
             return;
         }
         let parts: Vec<&str> = text.split('\n').collect();
+        if self.paste_reindent && self.sels.len() == 1 && parts.len() > 1 {
+            let text = self.reindent_paste(&parts);
+            self.edit_each(EditKind::Other, |_, _, s| (s.start(), s.end(), text.clone()));
+            return;
+        }
         if self.sels.len() > 1 && parts.len() == self.sels.len() {
             let parts: Vec<String> = parts.iter().map(|s| s.to_string()).collect();
             self.edit_each(EditKind::Other, |_, i, s| (s.start(), s.end(), parts[i].clone()));
@@ -903,6 +999,8 @@ impl CodeDoc {
 
     pub fn undo(&mut self) -> bool {
         let Some(txn) = self.undo.pop() else { return false };
+        self.snippet = None;
+        let mark = self.pending.len();
         for c in txn.changes.iter().rev() {
             let n = c.inserted.chars().count();
             if n > 0 {
@@ -913,6 +1011,8 @@ impl CodeDoc {
             }
             self.pending.push(Change { start: c.start, removed: c.inserted.clone(), inserted: c.removed.clone() });
         }
+        let done: Vec<Change> = self.pending[mark..].to_vec();
+        self.track(&done);
         self.sels = txn.before.clone();
         self.primary = self.sels.len() - 1;
         self.normalize();
@@ -923,6 +1023,8 @@ impl CodeDoc {
     }
     pub fn redo(&mut self) -> bool {
         let Some(txn) = self.redo.pop() else { return false };
+        self.snippet = None;
+        let mark = self.pending.len();
         for c in &txn.changes {
             let n = c.removed.chars().count();
             if n > 0 {
@@ -933,6 +1035,8 @@ impl CodeDoc {
             }
             self.pending.push(c.clone());
         }
+        let done: Vec<Change> = self.pending[mark..].to_vec();
+        self.track(&done);
         self.sels = txn.after.clone();
         self.primary = self.sels.len() - 1;
         self.normalize();
@@ -985,6 +1089,7 @@ impl CodeDoc {
             changes.push(Change { start: a, removed, inserted: t.clone() });
         }
         self.pending.extend(changes.iter().cloned());
+        self.track(&changes);
         self.sels = after;
         self.normalize();
         self.version += 1;
@@ -1360,6 +1465,19 @@ mod tests {
         d.paste(&t);
         assert_eq!(d.text(), "one\none\ntwo");
         assert_eq!(d.line_of(d.sels()[0].head), 2);
+    }
+
+    #[test]
+    fn paste_moves_the_block_to_the_cursor_indent() {
+        let mut d = CodeDoc::new("fn a() {\n    \n}\n");
+        d.set_cursor(13, false);
+        d.paste("if x {\n        foo();\n    }");
+        assert_eq!(d.text(), "fn a() {\n    if x {\n        foo();\n    }\n}\n");
+        // Whole lines with their indent, at the start of a blank line.
+        let mut d = CodeDoc::new("x\n\n");
+        d.set_cursor(2, false);
+        d.paste("        a\n            b\n");
+        assert_eq!(d.text(), "x\na\n    b\n\n");
     }
 
     #[test]

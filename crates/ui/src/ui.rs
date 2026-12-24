@@ -868,6 +868,8 @@ pub struct Ui<'a> {
     sheet_blocked: bool,
     /// Fora da área visível de uma `scroll_view`: o mesmo, só para o conteúdo dela.
     clip_blocked: bool,
+    /// The text typed this frame was taken by the app (`drop_typed`).
+    text_dropped: bool,
     /// O mouse está sobre uma área reservada por `reserve` (menu desenhado depois).
     reserved: bool,
     /// Controles desligados de propósito (`set_active(false)`): aparecem apagados.
@@ -946,7 +948,7 @@ impl<'a> Ui<'a> {
         mem.file_want = None;
         mem.layer_out.clear();
         mem.mouse_cursor = Cursor::Arrow;
-        let mut ui = Self { c, theme, fonts, doc_fonts, resizable, input, mem, stack: Vec::new(), seed: 0, counter: 0, captured, disabled: false, sheet_blocked: false, clip_blocked: false, reserved: false, dimmed: false, redraw: false, close: false, hover_log: Default::default(), scroll_taken: false, ptr_used: Default::default() };
+        let mut ui = Self { c, theme, fonts, doc_fonts, resizable, input, mem, stack: Vec::new(), seed: 0, counter: 0, captured, disabled: false, sheet_blocked: false, clip_blocked: false, text_dropped: false, reserved: false, dimmed: false, redraw: false, close: false, hover_log: Default::default(), scroll_taken: false, ptr_used: Default::default() };
         ui.stack.push(Layout { horizontal: false, x0: 0.0, y0: 0.0, cx: 0.0, cy: 0.0, width: w, used_w: 0.0, used_h: 0.0, spacing: 8.0 });
         let _ = h;
         ui
@@ -2083,12 +2085,22 @@ impl<'a> Ui<'a> {
 
     /// Texto digitado neste quadro.
     pub fn typed(&self) -> &str {
-        &self.input.text
+        if self.text_dropped {
+            ""
+        } else {
+            &self.input.text
+        }
     }
 
     /// Teclas especiais pressionadas neste quadro.
     pub fn keys(&self) -> &[KeyPress] {
         &self.input.keys
+    }
+
+    /// Drops the text typed this frame (a key the app used for a command, as the second key
+    /// of a chord, does not go into the field).
+    pub fn drop_typed(&mut self) {
+        self.text_dropped = true;
     }
 
     // -----------------------------------------------------------------------
@@ -2394,7 +2406,7 @@ impl<'a> Ui<'a> {
             if self.input.keys.iter().any(|k| k.combo == "Ctrl+V") {
                 self.mem.paste_req = Some(id);
             }
-            for ch in self.input.text.chars().filter(|c| !c.is_control()) {
+            for ch in self.typed().chars().filter(|c| !c.is_control()) {
                 let b = byte(value, cur);
                 value.insert(b, ch);
                 cur += 1;
@@ -2558,7 +2570,7 @@ impl<'a> Ui<'a> {
                 Some(MENU_TUDO) => buf.select_all(),
                 _ => {}
             }
-            for ch in self.input.text.chars().filter(|c| !c.is_control()) {
+            for ch in self.typed().chars().filter(|c| !c.is_control()) {
                 buf.insert(&ch.to_string());
                 buf.reveal = true;
             }
@@ -4346,7 +4358,7 @@ impl<'a> Ui<'a> {
                     self.mem.paste_in = Some((pid, text));
                 }
             }
-            for ch in self.input.text.chars().filter(|c| !c.is_control()) {
+            for ch in self.typed().chars().filter(|c| !c.is_control()) {
                 buf.insert(&ch.to_string());
             }
             let shift = self.input.mods.shift;
