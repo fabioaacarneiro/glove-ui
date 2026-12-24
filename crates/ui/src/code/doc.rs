@@ -90,6 +90,10 @@ pub struct CodeDoc {
     pub soft_tabs: bool,
     /// Pasting lines moves them to the cursor's indent (`auto_indent_on_paste`).
     pub paste_reindent: bool,
+    /// Regions that fold, from the language server (header line, last hidden line), and the
+    /// version of the text they are of (an older one is not used).
+    pub fold_ranges: Vec<(usize, usize)>,
+    pub fold_ranges_version: u64,
     /// The changes not yet taken by [`CodeDoc::take_changes`] (for the language servers).
     pending: Vec<Change>,
     /// The text of the last copy without a selection (a whole line): pasting it back puts
@@ -159,6 +163,8 @@ impl CodeDoc {
             tab_size: 4,
             soft_tabs: true,
             paste_reindent: true,
+            fold_ranges: Vec::new(),
+            fold_ranges_version: u64::MAX,
             pending: Vec::new(),
             line_copy: None,
             reveal: false,

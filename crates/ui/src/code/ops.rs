@@ -412,6 +412,9 @@ impl CodeDoc {
     /// The lines a fold at `line` would hide, by the indent (the lines after it with more
     /// indent, without the blank ones at the end); None when there are none.
     pub fn fold_range_at(&self, line: usize) -> Option<(usize, usize)> {
+        if let Some(r) = self.server_fold(line) {
+            return Some(r);
+        }
         let n = self.lines();
         let indent_of = |l: usize| -> Option<usize> {
             let t = self.line_text(l);
@@ -436,6 +439,9 @@ impl CodeDoc {
 
     /// Whether the line can be folded (the next line with text has more indent).
     pub fn foldable(&self, line: usize) -> bool {
+        if self.server_fold(line).is_some() {
+            return true;
+        }
         let t = self.line_text(line);
         if t.trim().is_empty() {
             return false;
@@ -451,6 +457,16 @@ impl CodeDoc {
             l += 1;
         }
         false
+    }
+
+    /// The region of the language server that starts at `line` (the longest), while the text
+    /// is the one they came for.
+    fn server_fold(&self, line: usize) -> Option<(usize, usize)> {
+        if self.fold_ranges_version != self.version {
+            return None;
+        }
+        let n = self.lines();
+        self.fold_ranges.iter().filter(|r| r.0 == line && r.1 > line && r.1 < n).max_by_key(|r| r.1).copied()
     }
 
     /// The folded regions, as (header line, last hidden line).
@@ -1109,6 +1125,22 @@ mod tests {
         assert_eq!(d.fold_lines(), vec![(1, 3)]);
         d.unfold_at(2);
         assert!(d.fold_lines().is_empty());
+    }
+
+    #[test]
+    fn folds_of_the_server_while_the_text_is_theirs() {
+        // Two imports at the same indent: no fold by the indent, one from the server.
+        let mut d = CodeDoc::new("import a;\nimport b;\nimport c;\nclass X {}");
+        assert!(!d.foldable(0));
+        d.fold_ranges = vec![(0, 2)];
+        d.fold_ranges_version = d.version;
+        assert!(d.foldable(0));
+        assert_eq!(d.fold_range_at(0), Some((0, 2)));
+        // After an edit the regions are old: back to the indent.
+        d.set_cursor(0, false);
+        d.insert("// x\n");
+        assert!(!d.foldable(1));
+        assert_eq!(d.fold_range_at(1), None);
     }
 
     #[test]
