@@ -34,6 +34,9 @@ pub struct CodeColors {
     /// The headers of the sticky scroll, and the minimap's slider.
     pub sticky_bg: Color,
     pub slider: Color,
+    /// Ctrl over a name that goes to its definition: a soft background and the underline.
+    pub link_bg: Color,
+    pub link: Color,
 }
 
 impl CodeColors {
@@ -55,6 +58,8 @@ impl CodeColors {
             bracket: rgba(150, 156, 166, 255),
             sticky_bg: rgba(250, 250, 252, 255),
             slider: rgba(100, 110, 130, 40),
+            link_bg: rgba(0, 110, 230, 28),
+            link: rgba(0, 102, 214, 255),
         }
     }
     pub fn dark() -> Self {
@@ -75,6 +80,8 @@ impl CodeColors {
             bracket: rgba(120, 126, 136, 255),
             sticky_bg: rgba(34, 35, 39, 255),
             slider: rgba(200, 210, 230, 34),
+            link_bg: rgba(90, 160, 255, 40),
+            link: rgba(110, 175, 255, 255),
         }
     }
 }
@@ -316,6 +323,8 @@ pub struct CodeViewState {
     center: Option<usize>,
     /// A line to put at the top of the view on the next frame.
     top: Option<usize>,
+    /// The name under Ctrl+mouse this frame (drawn as a link).
+    link: Option<(usize, usize)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -339,6 +348,8 @@ pub struct CodeResponse {
     pub focused: bool,
     /// Ctrl+click on a position (go to the definition).
     pub ctrl_click: Option<usize>,
+    /// The name under the mouse with Ctrl held (chars): the app may go to its definition.
+    pub ctrl_hover: Option<(usize, usize)>,
     /// The position under the mouse (for the hover of a language server).
     pub hover: Option<usize>,
     /// Where the primary cursor is drawn: the top left of its cell, in window coordinates.
@@ -616,8 +627,20 @@ impl Ui<'_> {
             let (_, line, col, p) = hit(st, doc, x, y);
             if col <= doc.col_of(doc.line_end(line)) {
                 resp.hover = Some(p);
+                // Ctrl over a name: it is a link to its definition (the hand, a soft background).
+                if mods.ctrl && !mods.alt && !mods.shift {
+                    let name = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+                    if doc.char_at(p).is_some_and(name) {
+                        let (a, b) = doc.word_at(p);
+                        if a < b && doc.slice(a, b).chars().all(name) {
+                            resp.ctrl_hover = Some((a, b));
+                            self.set_cursor(Cursor::Hand);
+                        }
+                    }
+                }
             }
         }
+        st.link = resp.ctrl_hover;
         // Wheel and touchpad.
         if self.hovered(r) && !self.scroll_taken {
             if self.input.scroll != 0.0 {
@@ -843,6 +866,15 @@ impl Ui<'_> {
                 let (a, b) = ((*a).max(ra), (*b).min(rb));
                 if a < b {
                     self.c.fill_rect(cx(a), y, cx(b) - cx(a), lh, &solid(*col));
+                }
+            }
+            // The name under Ctrl+mouse.
+            if let Some((la, lb)) = st.link {
+                let (a, b) = (la.max(ls + ra).saturating_sub(ls), lb.min(ls + rb).saturating_sub(ls));
+                if la >= ls && lb <= le && a < b {
+                    let (xa, xb) = (cx(a), cx(b));
+                    self.c.fill(rrect(xa - 1.0, y + 1.0, xb - xa + 2.0, lh - 2.0, 3.0), &solid(c.link_bg));
+                    self.c.fill_rect(xa, (y + lh - 3.0).round(), xb - xa, 1.0, &solid(c.link));
                 }
             }
             // Other places of the word.
