@@ -1306,7 +1306,7 @@ pub fn default_prefs_favorites() -> Vec<String> {
 }
 
 /// Aumente quando a lista padrão do Dock ganhar apps novos.
-pub const DOCK_REV: u32 = 11;
+pub const DOCK_REV: u32 = 12;
 
 /// O item do Dock que abre a grade com todos os apps (o compositor a mostra; não é um programa).
 pub const ALL_APPS_ID: &str = "glove.AllApps";
