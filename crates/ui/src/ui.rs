@@ -808,7 +808,9 @@ impl Memory {
         self.wake_after = None;
         self.move_req = false;
         self.doc_font_req = None;
-        self.open_windows.clear();
+        // The windows to open stay: an app opens one when a state it keeps changes (a
+        // server answered) and asks only once; asked in a repeated pass, it was lost (and the
+        // window never opened). Asking twice for the same window opens it once.
         self.redraw_all = false;
         self.watch_req.clear();
         #[cfg(feature = "gtk")]
