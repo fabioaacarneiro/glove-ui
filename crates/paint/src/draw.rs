@@ -87,6 +87,48 @@ pub fn true_colors<R>(c: &mut Canvas, f: impl FnOnce(&mut Canvas) -> R) -> R {
     r
 }
 
+/// A turn of `deg` degrees (clockwise) around a point: something drawn at an angle (the
+/// thumb keys of a split keyboard) and the clicks on it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Turn {
+    pub deg: f32,
+    pub cx: f32,
+    pub cy: f32,
+}
+
+impl Turn {
+    pub fn new(deg: f32, cx: f32, cy: f32) -> Self {
+        Self { deg, cx, cy }
+    }
+    pub fn is_none(&self) -> bool {
+        self.deg % 360.0 == 0.0
+    }
+    fn by(&self, deg: f32, (x, y): (f32, f32)) -> (f32, f32) {
+        let (s, c) = deg.to_radians().sin_cos();
+        let (dx, dy) = (x - self.cx, y - self.cy);
+        (self.cx + dx * c - dy * s, self.cy + dx * s + dy * c)
+    }
+    /// Where a point goes.
+    pub fn apply(&self, p: (f32, f32)) -> (f32, f32) {
+        self.by(self.deg, p)
+    }
+    /// The point that goes there.
+    pub fn undo(&self, p: (f32, f32)) -> (f32, f32) {
+        self.by(-self.deg, p)
+    }
+    /// x, y, width and height of the box around a rectangle after the turn.
+    pub fn bounds(&self, x: f32, y: f32, w: f32, h: f32) -> (f32, f32, f32, f32) {
+        let c = [(x, y), (x + w, y), (x, y + h), (x + w, y + h)].map(|p| self.apply(p));
+        let min = c.iter().fold((f32::MAX, f32::MAX), |m, p| (m.0.min(p.0), m.1.min(p.1)));
+        let max = c.iter().fold((f32::MIN, f32::MIN), |m, p| (m.0.max(p.0), m.1.max(p.1)));
+        (min.0, min.1, max.0 - min.0, max.1 - min.1)
+    }
+    /// The shape turned: the GPU draws it as any free shape.
+    pub fn path(&self, p: Option<Path>) -> Option<Path> {
+        if self.is_none() { p } else { p?.transform(Transform::from_rotate_at(self.deg, self.cx, self.cy)) }
+    }
+}
+
 /// Painéis do compositor (central de controle, avisos, busca…) nas aparências modernas:
 /// enquanto a guarda vive, os degradês cinza-claros ficam lisos (e escuros no escuro).
 /// Ao sair, volta o que estava.

@@ -616,6 +616,64 @@ impl Fonts {
         }
     }
 
+    /// The text turned around a point (`x` and `baseline` are the ones before the turn): each
+    /// letter goes as its outline, a shape the GPU fills. For short texts; an emoji is left out.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_turned(&self, c: &mut Canvas, text: &str, x: f32, baseline: f32, px: f32, bold: bool, color: Color, turn: crate::draw::Turn) {
+        use ab_glyph::OutlineCurve::{Cubic, Line, Quad};
+        if turn.is_none() {
+            return self.draw(c, text, x, baseline, px, bold, color);
+        }
+        let paint = crate::draw::solid(c.remap_ink(color));
+        let main = self.font(bold);
+        let sf = main.as_scaled(self.scale(main, px));
+        let mut pen = x;
+        let mut prev: Option<GlyphId> = None;
+        for ch in text.chars() {
+            let id = main.glyph_id(ch);
+            if let Some(p) = prev {
+                pen += sf.kern(p, id);
+            }
+            prev = Some(id);
+            let f = self.font_for(ch, bold);
+            if let (Some(o), Some(upem)) = (f.outline(f.glyph_id(ch)), f.units_per_em().filter(|u| *u > 0.0)) {
+                let k = px / upem;
+                let at = |p: ab_glyph::Point| turn.apply((pen + p.x * k, baseline - p.y * k));
+                let mut pb = tiny_skia::PathBuilder::new();
+                let mut last = None;
+                for curve in &o.curves {
+                    let (a, b) = match curve {
+                        Line(a, b) | Quad(a, _, b) | Cubic(a, _, _, b) => (at(*a), at(*b)),
+                    };
+                    if last != Some(a) {
+                        if last.is_some() {
+                            pb.close();
+                        }
+                        pb.move_to(a.0, a.1);
+                    }
+                    match curve {
+                        Line(..) => pb.line_to(b.0, b.1),
+                        Quad(_, q, _) => {
+                            let q = at(*q);
+                            pb.quad_to(q.0, q.1, b.0, b.1);
+                        }
+                        Cubic(_, q, r, _) => {
+                            let (q, r) = (at(*q), at(*r));
+                            pb.cubic_to(q.0, q.1, r.0, r.1, b.0, b.1);
+                        }
+                    }
+                    last = Some(b);
+                }
+                if last.is_some() {
+                    pb.close();
+                }
+                // The ink is already the one of the theme.
+                crate::draw::true_colors(c, |c| c.fill(pb.finish(), &paint));
+            }
+            pen += if id.0 == 0 && ch > ' ' { self.fallback_advance(ch, px, bold) } else { sf.h_advance(id) };
+        }
+    }
+
     fn fallback_advance(&self, ch: char, px: f32, bold: bool) -> f32 {
         let f = self.font_for(ch, bold);
         f.as_scaled(self.scale(f, px)).h_advance(f.glyph_id(ch))
@@ -748,6 +806,43 @@ mod menu_bench {
             let mut c = menu(&f, &theme, &items, Some(i), 1.5).unwrap();
             let cmds = c.take_gpu();
             eprintln!("menu {i}: {:?} ({} cmds)", t.elapsed(), cmds.len());
+        }
+    }
+}
+
+#[cfg(test)]
+mod turned_tests {
+    use super::*;
+
+    /// A turned text is the same ink in the turned place, and nothing of it is painted on
+    /// the CPU.
+    #[test]
+    fn turned_text() {
+        let Some(f) = Fonts::load_system() else { return };
+        let ink = |deg: f32| -> (f32, f32, f32) {
+            crate::chrome::set_chrome_gpu(true);
+            let mut c = crate::chrome::gpu_canvas(120.0, 120.0, 2.0).unwrap();
+            f.draw_turned(&mut c, "Ctrl", 30.0, 60.0, 14.0, false, Color::BLACK, crate::draw::Turn::new(deg, 60.0, 60.0));
+            let cmds = c.take_gpu();
+            crate::chrome::set_chrome_gpu(false);
+            assert!(!cmds.is_empty() && !cmds.iter().any(|c| matches!(c, crate::gpu::GCmd::Image { .. })));
+            let mut pm = tiny_skia::Pixmap::new(240, 240).unwrap();
+            crate::gpu::replay(&cmds, &mut pm);
+            let (mut n, mut sx, mut sy) = (0.0, 0.0, 0.0);
+            for (i, p) in pm.pixels().iter().enumerate() {
+                let a = p.alpha() as f32 / 255.0;
+                n += a;
+                sx += a * (i % 240) as f32;
+                sy += a * (i / 240) as f32;
+            }
+            (n, sx / n / 2.0, sy / n / 2.0)
+        };
+        let (n0, x0, y0) = ink(0.0);
+        for deg in [15.0, 90.0, -30.0] {
+            let (n, x, y) = ink(deg);
+            let (ex, ey) = crate::draw::Turn::new(deg, 60.0, 60.0).apply((x0, y0));
+            assert!((n - n0).abs() / n0 < 0.08, "{deg}: {n} {n0}");
+            assert!((x - ex).abs() < 0.7 && (y - ey).abs() < 0.7, "{deg}: {x},{y} {ex},{ey}");
         }
     }
 }

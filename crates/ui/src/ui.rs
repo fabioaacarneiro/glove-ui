@@ -1599,6 +1599,11 @@ impl<'a> Ui<'a> {
     /// Lógica de clique comum: devolve (hover, pressionado agora, clicado).
     fn interact(&mut self, id: Id, r: Rect) -> (bool, bool, bool) {
         let hover = self.hovered(r);
+        self.interact_if(id, hover)
+    }
+
+    /// The same, for an area that is not a rectangle: `hover` says whether the mouse is in it.
+    fn interact_if(&mut self, id: Id, hover: bool) -> (bool, bool, bool) {
 
         if hover && self.input.pressed {
             self.mem.active = Some(id);
@@ -1623,6 +1628,22 @@ impl<'a> Ui<'a> {
     pub fn hit(&mut self, r: Rect) -> Response {
         let id = self.next_id();
         let (hover, down, clicked) = self.interact(id, r);
+        let pressed = hover && self.input.pressed;
+        Response { hover, down, pressed, clicked, double: pressed && self.input.clicks >= 2 }
+    }
+
+    /// Interaction with a rectangle turned around a point (`r` is the one before the turn).
+    pub fn hit_turned(&mut self, r: Rect, turn: glove_paint::draw::Turn) -> Response {
+        if turn.is_none() {
+            return self.hit(r);
+        }
+        let id = self.next_id();
+        let (x, y, w, h) = turn.bounds(r.x, r.y, r.w, r.h);
+        // Inside the box around it, the edge of the turned one is crossed without leaving a
+        // rectangle: the frame depends on where the mouse is.
+        let near = self.hovered(Rect::new(x, y, w, h));
+        let hover = near && r.contains(turn.undo(self.pos()));
+        let (hover, down, clicked) = self.interact_if(id, hover);
         let pressed = hover && self.input.pressed;
         Response { hover, down, pressed, clicked, double: pressed && self.input.clicks >= 2 }
     }
@@ -4835,5 +4856,39 @@ mod column_drag_tests {
         let s = [0.5, 0.5];
         assert_eq!(drag_column_widths(&s, &[48.0, 48.0], 0, 10.0, 500.0), s.to_vec());
         assert_eq!(drag_column_widths(&s, &[48.0, 48.0], 2, 10.0, 500.0), s.to_vec());
+    }
+}
+
+#[cfg(test)]
+mod turned_tests {
+    use super::*;
+    use glove_paint::draw::Turn;
+
+    #[test]
+    fn clicks_on_a_turned_rectangle() {
+        // 100 × 20 around (50, 10), turned a quarter: 20 × 100.
+        let r = Rect::new(0.0, 0.0, 100.0, 20.0);
+        for (deg, pos, want) in [
+            (0.0, (95.0, 10.0), true),
+            (90.0, (95.0, 10.0), false),
+            (90.0, (50.0, 55.0), true),
+            // A corner of the box around it, outside the turned one.
+            (45.0, (20.0, 40.0), false),
+            (45.0, (80.0, 40.0), true),
+        ] {
+            let mut mem = Memory::default();
+            let mut got = (false, false);
+            for (pressed, released) in [(true, false), (false, true)] {
+                let input = Input { inside: true, pos, pressed, released, down: pressed, ..Default::default() };
+                let drawn = headless_gpu_frame(glove_paint::Variant::Moderno, 200.0, 200.0, 1.0, &input, &mut mem, |ui| {
+                    let a = ui.hit_turned(r, Turn::new(deg, 50.0, 10.0));
+                    got = (a.hover, a.clicked);
+                });
+                if drawn.is_none() {
+                    return;
+                }
+            }
+            assert_eq!(got, (want, want), "{deg}° at {pos:?}");
+        }
     }
 }
