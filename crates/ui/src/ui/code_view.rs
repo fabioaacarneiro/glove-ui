@@ -160,12 +160,29 @@ struct Row {
     a: usize,
     b: usize,
     indent: usize,
+    /// A phantom row (not of the text): the index of its line in `DisplayMap::phantom`.
+    virt: u32,
+}
+
+const REAL: u32 = u32::MAX;
+
+/// Lines shown in the view that are not of the text (the lines the agent or Git took out):
+/// drawn before the line `before` (the last line's end when it is past it), with their own
+/// colors; the cursor and the clicks go past them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Phantom {
+    pub before: usize,
+    pub lines: Vec<String>,
+    pub bg: Color,
+    pub fg: Color,
 }
 
 /// The rows of the document as last built (rebuilt when the text, the wrap or the folds change).
 #[derive(Clone, Debug, Default)]
 struct DisplayMap {
-    key: (u64, usize, u64, usize, usize),
+    key: (u64, usize, u64, usize, usize, u64),
+    /// The phantom lines: (text, background, color).
+    phantom: Vec<(String, Color, Color)>,
     /// Empty: one row per line (no wrap and no folds).
     rows: Vec<Row>,
     identity: bool,
@@ -173,24 +190,43 @@ struct DisplayMap {
 }
 
 impl DisplayMap {
-    fn build(doc: &CodeDoc, wrap: usize, folds: &[(usize, usize)]) -> Self {
+    fn build(doc: &CodeDoc, wrap: usize, folds: &[(usize, usize)], phantoms: &[Phantom]) -> Self {
         let lines = doc.lines();
-        if wrap == 0 && folds.is_empty() {
+        if wrap == 0 && folds.is_empty() && phantoms.is_empty() {
             return Self { rows: Vec::new(), identity: true, lines, ..Default::default() };
         }
         let mut rows = Vec::with_capacity(lines);
+        let mut phantom = Vec::new();
+        let mut ph: Vec<&Phantom> = phantoms.iter().collect();
+        ph.sort_by_key(|p| p.before);
+        let mut pi = 0;
+        let last = lines.saturating_sub(1);
+        let put = |rows: &mut Vec<Row>, phantom: &mut Vec<(String, Color, Color)>, p: &Phantom, line: usize| {
+            for t in &p.lines {
+                rows.push(Row { line, a: 0, b: 0, indent: 0, virt: phantom.len() as u32 });
+                phantom.push((t.clone(), p.bg, p.fg));
+            }
+        };
         let mut fi = 0;
         let mut l = 0;
         let tab = doc.tab_size.max(1);
         while l < lines {
+            // The phantoms before this line (those of hidden lines are not shown).
+            while pi < ph.len() && ph[pi].before < l {
+                pi += 1;
+            }
+            while pi < ph.len() && ph[pi].before == l {
+                put(&mut rows, &mut phantom, ph[pi], l);
+                pi += 1;
+            }
             if wrap == 0 {
-                rows.push(Row { line: l, a: 0, b: usize::MAX, indent: 0 });
+                rows.push(Row { line: l, a: 0, b: usize::MAX, indent: 0, virt: REAL });
             } else {
                 let chars: Vec<char> = doc.rope().slice(doc.line_start(l)..doc.line_end(l)).chars().collect();
                 let cells = cells_of(&chars, tab);
                 let total = *cells.last().unwrap_or(&0);
                 if total <= wrap {
-                    rows.push(Row { line: l, a: 0, b: chars.len(), indent: 0 });
+                    rows.push(Row { line: l, a: 0, b: chars.len(), indent: 0, virt: REAL });
                 } else {
                     let lead = chars.iter().take_while(|c| **c == ' ' || **c == '\t').count();
                     let cont = if cells[lead] * 2 < wrap { cells[lead] } else { 0 };
@@ -207,7 +243,7 @@ impl DisplayMap {
                                 end = k;
                             }
                         }
-                        rows.push(Row { line: l, a: start, b: end, indent: if start == 0 { 0 } else { cont } });
+                        rows.push(Row { line: l, a: start, b: end, indent: if start == 0 { 0 } else { cont }, virt: REAL });
                         start = end;
                     }
                 }
@@ -228,7 +264,13 @@ impl DisplayMap {
                 l += 1;
             }
         }
-        Self { rows, identity: false, lines, ..Default::default() }
+        // After the last line.
+        for p in &ph[pi..] {
+            if p.before >= lines {
+                put(&mut rows, &mut phantom, p, last);
+            }
+        }
+        Self { rows, identity: false, lines, phantom, ..Default::default() }
     }
 
     fn len(&self) -> usize {
@@ -241,9 +283,9 @@ impl DisplayMap {
 
     fn row(&self, i: usize) -> Row {
         if self.identity {
-            Row { line: i.min(self.lines.saturating_sub(1)), a: 0, b: usize::MAX, indent: 0 }
+            Row { line: i.min(self.lines.saturating_sub(1)), a: 0, b: usize::MAX, indent: 0, virt: REAL }
         } else {
-            self.rows.get(i).copied().unwrap_or(Row { line: 0, a: 0, b: usize::MAX, indent: 0 })
+            self.rows.get(i).copied().unwrap_or(Row { line: 0, a: 0, b: usize::MAX, indent: 0, virt: REAL })
         }
     }
 
@@ -252,7 +294,11 @@ impl DisplayMap {
         if self.identity {
             return line.min(self.lines.saturating_sub(1));
         }
-        let i = self.rows.partition_point(|r| r.line < line);
+        let mut i = self.rows.partition_point(|r| r.line < line);
+        // The phantoms before the line are not it.
+        while i < self.rows.len() && self.rows[i].line == line && self.rows[i].virt != REAL {
+            i += 1;
+        }
         if i < self.rows.len() && self.rows[i].line == line {
             i
         } else {
@@ -278,7 +324,7 @@ impl DisplayMap {
         }
         let col = pos - doc.line_start(line);
         let mut i = first;
-        while i + 1 < self.rows.len() && self.rows[i + 1].line == line && self.rows[i + 1].a <= col {
+        while i + 1 < self.rows.len() && self.rows[i + 1].line == line && self.rows[i + 1].virt == REAL && self.rows[i + 1].a <= col {
             i += 1;
         }
         i
@@ -286,7 +332,7 @@ impl DisplayMap {
 
     /// Whether the row is the last of its line.
     fn is_last(&self, i: usize) -> bool {
-        self.identity || self.rows.get(i + 1).is_none_or(|r| r.line != self.rows[i].line)
+        self.identity || self.rows.get(i + 1).is_none_or(|r| r.line != self.rows[i].line || r.virt != REAL)
     }
 }
 
@@ -319,6 +365,10 @@ pub struct CodeViewState {
     /// takes the mouse, but not the keys nor the typing.
     pub inactive: bool,
     map: DisplayMap,
+    /// The lines that are not of the text, shown among its lines (`Phantom`); `phantom_key`
+    /// says when they changed.
+    pub phantoms: Vec<Phantom>,
+    pub phantom_key: u64,
     /// A line to put in the middle of the view on the next frame.
     center: Option<usize>,
     /// A line to put at the top of the view on the next frame.
@@ -360,6 +410,8 @@ pub struct CodeResponse {
     pub visible: (usize, usize),
     /// The y of each line on screen (of its first row), for what the app draws in the gutter.
     pub line_y: Vec<(usize, f32)>,
+    /// The top of each block of phantom lines drawn (the line it is before, y).
+    pub phantom_y: Vec<(usize, f32)>,
     /// Typed text this frame (for the completion to follow).
     pub typed: String,
     /// Where the text at the end of each line was drawn (window coordinates), for the app to
@@ -442,9 +494,9 @@ impl Ui<'_> {
         let wrap_cols = if doc.len() > 4_000_000 { 0 } else { wrap_cols };
         let folds = doc.fold_lines();
         let fold_key = folds.iter().fold(folds.len() as u64, |h, &(a, b)| h.wrapping_mul(1_000_003).wrapping_add((a as u64) << 20 ^ b as u64));
-        let key = (doc.version, wrap_cols, fold_key, tab, doc.lines());
+        let key = (doc.version, wrap_cols, fold_key, tab, doc.lines(), if st.phantoms.is_empty() { 0 } else { st.phantom_key.max(1) });
         if st.map.key != key || (st.map.identity && st.map.lines != doc.lines()) {
-            st.map = DisplayMap::build(doc, wrap_cols, &folds);
+            st.map = DisplayMap::build(doc, wrap_cols, &folds, &st.phantoms);
             st.map.key = key;
         }
         if wrap_cols > 0 {
@@ -474,6 +526,11 @@ impl Ui<'_> {
             let line = row.line;
             let ls = doc.line_start(line);
             let le = doc.line_end(line);
+            if row.virt != REAL {
+                // A phantom: the start of the line it is before (the end of the last one).
+                let p = if ri + 1 >= st.map.len() || st.map.row(ri + 1).line != line { le } else { ls };
+                return (ri, line, 0, p);
+            }
             let a = ls + row.a.min(le - ls);
             let seg_col = doc.col_of(a);
             let x_cells = ((x - text_r.x - TEXT_PAD + st.scroll_x) / cw).round().max(0.0) as usize;
@@ -780,9 +837,9 @@ impl Ui<'_> {
         doc.unfold_cursors();
         let folds = doc.fold_lines();
         let fold_key = folds.iter().fold(folds.len() as u64, |h, &(a, b)| h.wrapping_mul(1_000_003).wrapping_add((a as u64) << 20 ^ b as u64));
-        let key = (doc.version, wrap_cols, fold_key, tab, doc.lines());
+        let key = (doc.version, wrap_cols, fold_key, tab, doc.lines(), if st.phantoms.is_empty() { 0 } else { st.phantom_key.max(1) });
         if st.map.key != key {
-            st.map = DisplayMap::build(doc, wrap_cols, &folds);
+            st.map = DisplayMap::build(doc, wrap_cols, &folds, &st.phantoms);
             st.map.key = key;
         }
         if doc.reveal {
@@ -851,6 +908,19 @@ impl Ui<'_> {
             let row = st.map.row(ri);
             let line = row.line;
             let y = r.y + ri as f32 * lh - st.scroll_y;
+            if row.virt != REAL {
+                // A phantom line: its background over the text, its text, no number.
+                let (t, bg, fg) = &st.map.phantom[row.virt as usize];
+                self.c.fill_rect(r.x, y, r.w - sb - mm_w, lh, &solid(*bg));
+                let base = y + ((lh - px * 1.17) / 2.0).max(0.0) + ascent;
+                let t: String = t.replace('\t', &" ".repeat(tab.max(1)));
+                font.draw(self.c, &t, x0, base, px, false, *fg);
+                font.draw(self.c, "−", r.x + numbers_w - 2.0 * cw, base, px, false, *fg);
+                if ri == 0 || st.map.row(ri - 1).virt == REAL {
+                    resp.phantom_y.push((line, y));
+                }
+                continue;
+            }
             if loaded.as_ref().is_none_or(|l| l.line != line) {
                 loaded = Some(LoadedLine::load(doc, line, deco, look, tab));
                 st.max_cols = st.max_cols.max(*loaded.as_ref().unwrap().cells.last().unwrap_or(&0));
@@ -1078,6 +1148,11 @@ impl Ui<'_> {
             for k in 0..n_mm {
                 let ri = first_mm + k;
                 let row = st.map.row(ri);
+                if row.virt != REAL {
+                    let y = mm_r.y + (ri as f32 - top) * MM_ROW;
+                    self.c.fill_rect(mm_r.x + 2.0, y, mm_r.w - 4.0, MM_ROW, &solid(st.map.phantom[row.virt as usize].1));
+                    continue;
+                }
                 if loaded.as_ref().is_none_or(|l| l.line != row.line) {
                     loaded = Some(LoadedLine::load(doc, row.line, deco, look, tab));
                 }
@@ -1280,7 +1355,12 @@ fn move_rows(doc: &mut CodeDoc, map: &DisplayMap, by_rows: bool, extend: bool, d
             let ls = doc.line_start(line);
             let a = ls + row.a.min(doc.line_end(line) - ls);
             let goal = s.goal.unwrap_or_else(|| doc.col_of(s.head) - doc.col_of(a) + row.indent);
-            let t = ri as isize + delta;
+            let mut t = ri as isize + delta;
+            // The phantom rows are passed over.
+            let step = delta.signum();
+            while t >= 0 && (t as usize) < n && map.row(t as usize).virt != REAL {
+                t += step;
+            }
             let to = if t < 0 {
                 0
             } else if t as usize >= n {
@@ -1408,4 +1488,31 @@ fn chevron(canvas: &mut glove_paint::draw::Canvas, x: f32, y: f32, lh: f32, fold
         pb.line_to(cx + s, cy - s / 2.0);
     }
     canvas.stroke(pb.finish(), &solid(col), 1.4);
+}
+
+#[cfg(test)]
+mod phantom_tests {
+    use super::*;
+
+    #[test]
+    fn phantom_rows_sit_between_the_lines_and_the_cursor_skips_them() {
+        let doc = CodeDoc::new("a\nb\nc");
+        let red = glove_paint::draw::rgba(255, 0, 0, 255);
+        let ph = vec![Phantom { before: 1, lines: vec!["x".into(), "y".into()], bg: red, fg: red }, Phantom { before: 3, lines: vec!["z".into()], bg: red, fg: red }];
+        let m = DisplayMap::build(&doc, 0, &[], &ph);
+        // a, x, y, b, c, z
+        assert_eq!(m.len(), 6);
+        assert_eq!(m.row(1).virt, 0);
+        assert_eq!(m.first_row_of_line(1), 3);
+        assert_eq!(m.row_of(&doc, doc.line_start(1)), 3);
+        assert_eq!(m.row_of(&doc, doc.len()), 4);
+        assert!(m.is_last(4));
+        assert_eq!(m.phantom[2].0, "z");
+        // Down from a goes to b, up from b to a.
+        let mut d = CodeDoc::new("a\nb\nc");
+        move_rows(&mut d, &m, true, false, 1);
+        assert_eq!(d.line_of(d.primary_sel().head), 1);
+        move_rows(&mut d, &m, true, false, -1);
+        assert_eq!(d.line_of(d.primary_sel().head), 0);
+    }
 }
