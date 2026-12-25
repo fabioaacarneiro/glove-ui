@@ -48,7 +48,7 @@ pub use gtk4 as gtk;
 pub use menu::{Menu, MenuItem};
 pub use transition::Transition;
 pub use filebrowser::{Choice, FileBrowser};
-pub use ui::{CodeColors, CodeLook, CodeResponse, CodeViewState, Decorate, LineStyle, Plain, Underline};
+pub use ui::{CodeColors, CodeLook, CodeResponse, CodeViewState, Decorate, LineStyle, Phantom, Plain, Underline};
 pub use ui::{disclosure_triangle, AlertKind, Column, Rect, TableResponse, TableRow, TableState, TableStyle, Ticks, Ui, SCROLLBAR_W, SEARCH_H, SEGMENT_H, SEGMENT_W, TABLE_HEADER_H, TabAction, TAB_STRIP_H};
 pub use glove_paint::icons::Glyph;
 /// Visual do app: seguir as Preferências, sempre clássico ou sempre moderno (`set_visual(Visual::Modern)` antes do `run`).
