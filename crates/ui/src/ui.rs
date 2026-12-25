@@ -2082,6 +2082,17 @@ impl<'a> Ui<'a> {
         self.push_button(t, true, 70.0)
     }
 
+    /// A main button that may be off: gray, and it does not take the click.
+    pub fn default_button_on(&mut self, t: &str, on: bool) -> bool {
+        let was = (self.sheet_blocked, self.dimmed);
+        if !on {
+            (self.sheet_blocked, self.dimmed) = (true, true);
+        }
+        let clicked = self.push_button(t, on, 70.0);
+        (self.sheet_blocked, self.dimmed) = was;
+        clicked && on
+    }
+
     pub fn small_button(&mut self, t: &str) -> bool {
         self.push_button(t, false, 0.0)
     }
@@ -3553,6 +3564,31 @@ impl<'a> Ui<'a> {
 
     /// Barra de progresso (12 pt de altura). `value` de 0 a 1; `None` = indeterminada,
     /// com listras que andam (só pede novos quadros enquanto aparece).
+    /// A panel in red, with the warning sign, for what can do harm: the title and, below, what
+    /// `f` draws.
+    pub fn danger_panel(&mut self, r: Rect, title: &str, f: impl FnOnce(&mut Self)) {
+        let red = rgba(208, 32, 30, 255);
+        let back = mix(self.theme.body_a, red, 0.13);
+        let text = self.theme.text;
+        glove_paint::draw::true_colors(self.c, |c| {
+            c.fill(rrect(r.x, r.y, r.w, r.h, 8.0), &solid(back));
+            c.stroke(rrect(r.x + 1.0, r.y + 1.0, r.w - 2.0, r.h - 2.0, 7.0), &solid(red), 2.0);
+            let (x, y) = (r.x + 16.0, r.y + 13.0);
+            let mut p = glove_paint::tiny_skia::PathBuilder::new();
+            p.move_to(x + 13.0, y);
+            p.line_to(x + 26.0, y + 23.0);
+            p.line_to(x, y + 23.0);
+            p.close();
+            c.fill(p.finish(), &solid(red));
+        });
+        let fonts = self.fonts;
+        glove_paint::draw::true_colors(self.c, |c| {
+            fonts.draw(c, "!", r.x + 26.5, r.y + 33.0, 16.0, true, Color::WHITE);
+            fonts.draw(c, title, r.x + 52.0, r.y + 31.0, 15.0, true, text);
+        });
+        self.area(Rect::new(r.x + 18.0, r.y + 48.0, r.w - 36.0, r.h - 56.0), f);
+    }
+
     pub fn progress(&mut self, value: Option<f32>, width: f32) {
         let r = self.alloc(width, PROGRESS_H);
         self.progress_in(r, value);
