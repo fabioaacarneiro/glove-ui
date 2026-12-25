@@ -25,7 +25,7 @@ mod platform;
 mod gtk_platform;
 mod text;
 pub mod ui;
-pub use panels::{installed_families, ColorPanel, FontPanel};
+pub use panels::{hsv_to_rgb, installed_families, ColorPanel, FontPanel};
 pub use text::{Align, TextBuffer};
 
 pub use glove_paint as paint;
