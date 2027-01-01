@@ -123,6 +123,9 @@ impl Form {
         let (id, m) = expr.split_once('.').unwrap_or((expr, ""));
         let Some(&i) = self.ids.get(id) else { return String::new() };
         let n = &self.nodes[i];
+        if n.tag == "clock" {
+            return super::clock::value(m);
+        }
         let st = self.state.get(&i);
         let idx = match st {
             Some(State::Index(v)) => Some(*v),

@@ -48,6 +48,7 @@ pub fn snippet(tag: &str) -> String {
         "charmap" => r#"<charmap range="U+0021-U+007E" width="300" height="200"/>"#.into(),
         "glyph" => r#"<glyph text="A" width="84" height="84"/>"#.into(),
         "keyboard" => r#"<keyboard layout="auto" width="560" height="220"/>"#.into(),
+        "clock" => r#"<clock width="216" height="216"/>"#.into(),
         "grid" => r#"<grid columns="2"/>"#.into(),
         "panel" => r#"<panel title="Painel"/>"#.into(),
         "tab" => r#"<tab title="Aba"/>"#.into(),

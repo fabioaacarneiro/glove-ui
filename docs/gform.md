@@ -352,6 +352,7 @@ changes the base attributes, never the ones of a variant.
 | `<charmap>` | `range`, `font`, `cell` (34), `size`, `copy` (`double`, `no`) | its character: `@id`, `@id.code`, `@id.count` |
 | `<glyph>` | `text` (one character), `font`, `size`, `lines` | — |
 | `<keyboard>` | `layout` (`auto`, `br`, `us`), `target` (a field) | — |
+| `<clock>` | `seconds`, `numbers` (`yes`/`no`) | — |
 | `<separator>` | — | — |
 | `<spacer>` | `size` | — |
 
@@ -677,6 +678,11 @@ in a thread). `refresh(id, Some("Family"))` reads it again and chooses one.
 - `<keyboard>`: the keyboard on the screen in the layout of Glove (`layout="auto"`) or `br`/
   `us`, with Shift, space and erase; a key clicked types into the `target` field, and a key
   typed on the real keyboard lights.
+- `<clock>`: the analog face with the time now (white in any theme, as a real clock; the
+  hand of the seconds with `seconds="yes"`, the numbers with `numbers="yes"`). It gives the
+  time to the bindings: `@id` (`14:05:09`), `@id.short` (`14:05`), `@id.date` (the date in
+  full, in the language of Glove), `@id.hour`, `@id.minute`, `@id.second`; the screen wakes
+  at the turn of each second.
 
 ```xml
 <list id="blocks" items="Basic Latin=U+0021-U+007E|Greek=U+0391-U+03C9" selected="0" …/>

@@ -1035,3 +1035,6 @@ msgstr "descent"
 
 msgid "espaço"
 msgstr "space"
+
+msgid "{0}, {1} de {2} de {3}"
+msgstr "{0}, {2} {1}, {3}"

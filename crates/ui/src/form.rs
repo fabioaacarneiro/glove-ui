@@ -28,6 +28,7 @@ use std::path::{Path, PathBuf};
 
 use crate::{Rect, TextBuffer, Ui};
 
+mod clock;
 mod live;
 use live::{labels_of, CharMap, Keys};
 use glove_paint::Color;
@@ -92,6 +93,7 @@ pub const TAGS: &[(&str, &[&str])] = &[
     ("charmap", &["range", "font", "cell", "size", "copy"]),
     ("glyph", &["text", "font", "size", "lines"]),
     ("keyboard", &["layout", "target"]),
+    ("clock", &["seconds", "numbers"]),
     ("separator", &[]),
     ("spacer", &["size"]),
     // A variant of the screen for a size (the alternative layouts of Android): its `<set>`
@@ -155,7 +157,7 @@ pub fn choices(tag: &str, attr: &str) -> Option<Choices> {
         "look" => Choices::Closed(&["classic", "modern", "modern-dark"]),
         "action" => Choices::Closed(&["copy", "clear", "select", "type", "close"]),
         "layout" if tag == "keyboard" => Choices::Closed(&["auto", "br", "us"]),
-        "lines" => Choices::Closed(YES_NO),
+        "lines" | "seconds" | "numbers" => Choices::Closed(YES_NO),
         "copy" if tag == "charmap" => Choices::Closed(&["double", "no"]),
         "source" => Choices::Closed(&["fonts"]),
         // Two of them together are allowed too ("start top").
@@ -407,6 +409,7 @@ impl glove_layout::Measure for FormMeasure<'_> {
             "charmap" => (fixed_w.unwrap_or(max_w.min(360.0)), n.num("height").unwrap_or(200.0)),
             "glyph" => (fixed_w.unwrap_or(84.0), n.num("height").unwrap_or(84.0)),
             "keyboard" => (fixed_w.unwrap_or(max_w.min(560.0)), n.num("height").unwrap_or(220.0)),
+            "clock" => (fixed_w.unwrap_or(216.0), n.num("height").unwrap_or(216.0)),
             "spacer" => {
                 let t = n.num("size").unwrap_or(8.0);
                 (t, t)
@@ -1508,6 +1511,7 @@ impl Form {
             "charmap" => return self.draw_charmap(ui, i),
             "glyph" => self.draw_glyph(ui, i),
             "keyboard" => return self.draw_keyboard(ui, i),
+            "clock" => self.draw_clock(ui, i),
             "icon" => {
                 let s = n.num("size").unwrap_or(48.0);
                 let (w, h) = (self.width(ui, n, s), self.height(n, s));
