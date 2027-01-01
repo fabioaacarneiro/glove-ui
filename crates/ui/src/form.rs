@@ -142,9 +142,11 @@ pub fn choices(tag: &str, attr: &str) -> Option<Choices> {
     const YES_NO: &[&str] = &["yes", "no"];
     const ALIGN: &[&str] = &["start", "end", "top", "bottom", "center", "center-h", "center-v", "stretch", "stretch-h", "stretch-v"];
     Some(match attr {
-        "enabled" | "bold" | "default" | "checked" | "resizable" => Choices::Closed(YES_NO),
+        // Open: a binding goes there too (`enabled="@map"`, `checked="@modes=1"`).
+        "enabled" | "checked" => Choices::Open(YES_NO),
+        "bold" | "default" | "resizable" => Choices::Closed(YES_NO),
         "wrap" if tag == "flow" => Choices::Closed(YES_NO),
-        "visible" => Choices::Closed(&["yes", "invisible", "gone"]),
+        "visible" => Choices::Open(&["yes", "invisible", "gone"]),
         "resize" => Choices::Closed(&["layout", "scale"]),
         "chain-h" | "chain-v" => Choices::Closed(&["spread", "spread-inside", "packed"]),
         "orientation" | "direction" => Choices::Closed(&["vertical", "horizontal"]),
