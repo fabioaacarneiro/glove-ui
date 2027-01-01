@@ -342,7 +342,8 @@ changes the base attributes, never the ones of a variant.
 | `<checkbox>` | `text`, `checked` | `checked(id)` |
 | `<radio>` | `items="A\|B"`, `selected` | `selected(id)` |
 | `<dropdown>` | `items`, `selected` | `selected(id)` |
-| `<segmented>` | `items`, `selected` | `selected(id)`, `changed(id)` |
+| `<segmented>` | `selected`; its `<segment>`s (or `items`) | `selected(id)`, `changed(id)` |
+| `<segment>` | `text` (and `id`, `enabled`, `tooltip`) | `clicked(id)` when it is chosen |
 | `<slider>` | `min`, `max`, `value` | `value(id)` |
 | `<list>` | `items`, `selected` | `selected(id)` |
 | `<progress>` | `value` (0…1) | — |
@@ -354,7 +355,21 @@ changes the base attributes, never the ones of a variant.
 **`<segmented>`.** A row of segments, one of them chosen, in the look of the tabs. Unlike
 `<tabs>`, it holds no pages: the code shows what goes with each segment (the Network Utility
 has seven tools over the same address field and output, so its tools are a `<segmented>` and
-the code hides the options that are not of the tool chosen).
+the code hides the options that are not of the tool chosen). Each segment is a `<segment>`
+inside it, a component of its own: its id, its text, `enabled="no"` and a tooltip; the
+designer selects it, and its properties are its own. (`items="A|B"` still works, for old
+files.)
+
+```xml
+<segmented id="tabs" selected="0" top="parent.top" start="parent.start" end="parent.end" width="match">
+  <segment id="tab-info" text="Info"/>
+  <segment id="tab-ping" text="Ping"/>
+</segmented>
+```
+
+**`<spacer>`.** A place: `size` (both sides), or its `width` and `height` (`fill` too). In a
+`<constraints>` a margin does the same; the spacer is for the `<column>` and `<row>`. The
+designer draws its frame dashed.
 
 **Enter.** Enter (or the Enter of the keypad) clicks the first `default="yes"` button drawn,
 as in a dialog: the address typed in a field runs what the field is for. It does not when the

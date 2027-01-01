@@ -125,6 +125,7 @@ pub fn palette() -> Vec<(&'static str, Vec<(&'static str, &'static str)>)> {
                 ("radio", tr!("Opções")),
                 ("dropdown", tr!("Menu")),
                 ("segmented", tr!("Segmentos")),
+                ("segment", tr!("Segmento")),
                 ("slider", tr!("Deslizante")),
                 ("list", tr!("Lista")),
             ],
@@ -548,13 +549,29 @@ impl Studio {
 
     /// Where the selection's new component goes: inside it when it is a container, after it
     /// otherwise, at the end of the screen without a selection.
-    fn drop_for_click(&self) -> Drop {
-        let (Some(f), Some(i)) = (self.form.as_ref(), self.sel_index()) else {
+    fn drop_for_click(&self, tag: &str) -> Drop {
+        let (Some(f), Some(mut i)) = (self.form.as_ref(), self.sel_index()) else {
             let n = self.form.as_ref().map_or(0, |f| f.nodes()[0].children.len());
             return Drop { parent: 0, index: n };
         };
-        let n = &f.nodes()[i];
-        if is_container(&n.tag) {
+        let nodes = f.nodes();
+        // A <segment> goes only into a <segmented>: after the one chosen, or at its end.
+        if tag == "segment" {
+            return match nodes[i].tag.as_str() {
+                "segmented" => Drop { parent: i, index: nodes[i].children.len() },
+                "segment" => {
+                    let p = nodes[i].parent.unwrap_or(0);
+                    Drop { parent: p, index: nodes[p].children.iter().position(|c| *c == i).map_or(0, |k| k + 1) }
+                }
+                _ => Drop { parent: usize::MAX, index: 0 },
+            };
+        }
+        // Anything else, with a segment chosen: after its <segmented>.
+        if nodes[i].tag == "segment" {
+            i = nodes[i].parent.unwrap_or(0);
+        }
+        let n = &nodes[i];
+        if is_container(&n.tag) && n.tag != "segmented" {
             return Drop { parent: i, index: n.children.len() };
         }
         let p = n.parent.unwrap_or(0);
@@ -692,7 +709,7 @@ impl Studio {
                     }
                 }
                 "Ctrl+V" => {
-                    self.paste_to = Some(self.drop_for_click());
+                    self.paste_to = Some(self.drop_for_click(""));
                     ui.request_paste();
                 }
                 "Ctrl+D" => self.duplicate_sel(),
@@ -1446,7 +1463,8 @@ impl Studio {
         ui.area(Rect::new(r.x + 8.0, r.y + 8.0, r.w - 16.0, 24.0), |ui| {
             ui.search_field(&mut self.palette_filter, tr!("Buscar componente"), r.w - 16.0);
         });
-        let body = Rect::new(pr.x, pr.y + 38.0, pr.w, pr.h - 38.0);
+        // One point short of the edge: the line of the border stays beside the scroll bar.
+        let body = Rect::new(pr.x, pr.y + 38.0, pr.w - 1.0, pr.h - 38.0);
         let mut add = None;
         let filter = self.palette_filter.to_lowercase();
         let mut off = self.left_scroll;
@@ -1529,8 +1547,10 @@ impl Studio {
         if let Some(tag) = add {
             if matches!(self.drag, Some(Drag::New(_)) | None) {
                 self.drag = None;
-                let d = self.drop_for_click();
-                self.insert(tag, d, None);
+                let d = self.drop_for_click(tag);
+                if d.parent != usize::MAX {
+                    self.insert(tag, d, None);
+                }
             }
         }
         // The tree of the components.
@@ -2405,6 +2425,23 @@ impl Studio {
         }
         if ui.mouse_released() {
             match self.drag {
+                Some(Drag::New("segment")) => {
+                    // A segment: into the <segmented> under the pointer, after the segment there.
+                    let place = self.form.as_ref().and_then(|f| {
+                        let nodes = f.nodes();
+                        let &(k, _) = f.rects().iter().filter(|(k, r)| r.contains(p) && matches!(nodes[*k].tag.as_str(), "segment" | "segmented")).next_back()?;
+                        Some(if nodes[k].tag == "segmented" {
+                            Drop { parent: k, index: nodes[k].children.len() }
+                        } else {
+                            let par = nodes[k].parent.unwrap_or(0);
+                            Drop { parent: par, index: nodes[par].children.iter().position(|c| *c == k).map_or(0, |x| x + 1) }
+                        })
+                    });
+                    if let Some(d) = place {
+                        self.insert("segment", d, None);
+                    }
+                    self.drag = None;
+                }
                 Some(Drag::New(tag)) => {
                     if let Some((d, _, at)) = target {
                         self.insert(tag, d, at);
@@ -2690,7 +2727,7 @@ impl Studio {
         };
         let horiz = |i: usize| matches!(nodes[i].tag.as_str(), "row" | "grid");
         let rect_of = |i: usize| rects.iter().find(|(k, _)| *k == i).map(|(_, r)| *r);
-        if is_container(&nodes[hit].tag) && nodes[hit].tag != "tabs" {
+        if is_container(&nodes[hit].tag) && !matches!(nodes[hit].tag.as_str(), "tabs" | "segmented") {
             let kids = &nodes[hit].children;
             if kids.is_empty() {
                 return Some((Drop { parent: hit, index: 0 }, Rect::new(hr.x, hr.y, hr.w, 2.0), None));

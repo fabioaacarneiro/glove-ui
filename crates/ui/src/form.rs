@@ -80,6 +80,7 @@ pub const TAGS: &[(&str, &[&str])] = &[
     // A row of segments, one of them chosen (the look of the tabs, without the pages: the code
     // shows what goes with each one).
     ("segmented", &["items", "selected"]),
+    ("segment", &["text"]),
     ("slider", &["min", "max", "value"]),
     ("list", &["items", "selected"]),
     ("progress", &["value"]),
@@ -110,7 +111,7 @@ const MENU_COMMON: &[&str] = &["id", "visible", "enabled"];
 
 pub const COMMON: &[&str] = &["id", "visible", "enabled", "tooltip", "width", "height", "class"];
 
-pub const CONTAINERS: &[&str] = &["screen", "column", "row", "grid", "panel", "scroll", "tabs", "tab", "constraints", "stack", "variant", "menubar", "menu"];
+pub const CONTAINERS: &[&str] = &["screen", "column", "row", "grid", "panel", "scroll", "tabs", "tab", "segmented", "constraints", "stack", "variant", "menubar", "menu"];
 
 /// The values an attribute takes, for a list to choose from (the designer) and the completion
 /// of an editor: `Closed`, only these; `Open`, these or another typed (a number, a percent, a
@@ -593,6 +594,10 @@ impl Form {
             if c.is_element() {
                 if !container {
                     return Err(err(format!("<{tag}> não leva componentes dentro")));
+                }
+                if tag == "segmented" && glove_layout::vocab::tag(c.tag_name().name()) != "segment" {
+                    let q = doc.text_pos_at(c.range().start);
+                    return Err(FormError { line: q.row, col: q.col, msg: "a <segmented> takes only <segment>s".into() });
                 }
                 if tag == "tabs" && glove_layout::vocab::tag(c.tag_name().name()) != "tab" {
                     let q = doc.text_pos_at(c.range().start);
@@ -1176,20 +1181,14 @@ impl Form {
                                 ui.column(w, |ui| {
                                     // A primeira coluna com largura própria: os rótulos alinham à direita.
                                     if k == 0 && first.is_some() && self.nodes[c].tag == "label" {
-                                        let nc = &self.nodes[c];
-                                        let own = nc.get("size").is_some() || nc.get("bold").is_some() || nc.get("color").is_some() || !node_style(&self.sheet, nc, crate::formcss::State::Normal).is_empty();
-                                        if own {
-                                            // Its size, weight and color, at the height the engine measured.
-                                            let mw = glove_layout::Measure::measure(&mut FormMeasure { nodes: &self.nodes, sheet: &self.sheet, fonts: ui.fonts, drawn: &self.drawn }, c, w).0.min(w);
-                                            ui.horizontal(|ui| {
-                                                ui.spacing(0.0);
-                                                ui.space(w - mw);
-                                                self.draw(ui, c);
-                                            });
-                                        } else {
-                                            let t = nc.get("text").unwrap_or("").to_string();
-                                            ui.label_right(&t, w);
-                                        }
+                                        // At the height the engine measured, drawn by itself (the
+                                        // designer sees it and selects it).
+                                        let mw = glove_layout::Measure::measure(&mut FormMeasure { nodes: &self.nodes, sheet: &self.sheet, fonts: ui.fonts, drawn: &self.drawn }, c, w).0.min(w);
+                                        ui.horizontal(|ui| {
+                                            ui.spacing(0.0);
+                                            ui.space(w - mw);
+                                            self.draw(ui, c);
+                                        });
                                     } else {
                                         self.draw(ui, c);
                                     }
@@ -1259,12 +1258,51 @@ impl Form {
             }
             "tab" => self.children(ui, i),
             "segmented" => {
-                let items: Vec<String> = n.get("items").unwrap_or("").split('|').map(str::to_string).collect();
+                // Its <segment>s (each one with its id, text, enabled and tooltip), or the `items`.
+                let kids: Vec<usize> = n.children.iter().copied().filter(|&c| !Self::hidden(&self.nodes[c])).collect();
+                let items: Vec<String> = if kids.is_empty() {
+                    n.get("items").unwrap_or("").split('|').map(str::to_string).collect()
+                } else {
+                    kids.iter().map(|&c| self.nodes[c].get("text").unwrap_or("").to_string()).collect()
+                };
+                let enabled: Vec<bool> = kids.iter().map(|&c| self.nodes[c].yes("enabled", true)).collect();
                 let refs: Vec<&str> = items.iter().map(String::as_str).collect();
+                let avail = ui.available_width();
+                let (x0, y0) = ui.cursor();
+                let h = self.force.map_or(crate::ui::SEGMENT_H, |f| f.1).max(crate::ui::SEGMENT_H);
+                ui.alloc(avail, h);
+                let total = ui.segmented_text_width(&refs);
+                let r = Rect::new((x0 + (avail - total) / 2.0).round(), (y0 + (h - crate::ui::SEGMENT_H) / 2.0).round(), total, crate::ui::SEGMENT_H);
+                if self.design {
+                    // Each segment is a component of its own: the designer selects it.
+                    let mut x = r.x;
+                    for (k, &c) in kids.iter().enumerate() {
+                        let w = (ui.fonts.measure(&items[k], 12.0, false) + 24.0).round();
+                        self.rects.push((c, Rect::new(x, r.y, w, r.h)));
+                        x += w;
+                    }
+                }
+                for (k, &c) in kids.iter().enumerate() {
+                    if let Some(t) = self.nodes[c].get("tooltip") {
+                        let x: f32 = r.x + items[..k].iter().map(|l| (ui.fonts.measure(l, 12.0, false) + 24.0).round()).sum::<f32>();
+                        let w = (ui.fonts.measure(&items[k], 12.0, false) + 24.0).round();
+                        ui.tooltip(Rect::new(x, r.y, w, r.h), t);
+                    }
+                }
                 let Some(State::Index(v)) = self.state.get_mut(&i) else { return None };
-                let changed = ui.tabs(v, &refs);
+                let picked = ui.segmented_text_at(r, &refs, Some(*v), &enabled);
                 *v = (*v).min(items.len().saturating_sub(1));
-                return changed.then_some(EventKind::Changed);
+                return match picked {
+                    Some(k) if k != *v => {
+                        *v = k;
+                        // A segment with an id: clicked(id) says it too.
+                        if let Some(&c) = kids.get(k) {
+                            self.events.push((c, EventKind::Clicked));
+                        }
+                        Some(EventKind::Changed)
+                    }
+                    _ => None,
+                };
             }
             "label" if !node_style(&self.sheet, n, crate::formcss::State::Normal).is_empty() => {
                 let st = node_style(&self.sheet, n, crate::formcss::State::Normal);
@@ -1398,7 +1436,32 @@ impl Form {
                 ui.progress(v, w);
             }
             "separator" => ui.separator(),
-            "spacer" => ui.space(n.num("size").unwrap_or(8.0)),
+            "spacer" => {
+                // A place: its size, or the width and height it is given (fill, a number, the rules).
+                let t = n.num("size").unwrap_or(8.0);
+                let w = self.width(ui, n, t);
+                let h = match n.get("height").map(str::trim) {
+                    Some("fill" | "*") if self.force.is_none() => (self.fill_bottom(ui) - ui.cursor().1).max(0.0),
+                    _ => self.height(n, t),
+                };
+                let r = ui.alloc(w.max(if self.design { 1.0 } else { 0.0 }), h);
+                if self.design {
+                    // Seen only in the designer: a dashed frame.
+                    let edge = glove_paint::draw::with_alpha(ui.theme.accent, 0.5);
+                    let mut x = r.x;
+                    while x < r.x + r.w {
+                        ui.c.fill_rect(x, r.y, 3.0f32.min(r.x + r.w - x), 1.0, &glove_paint::draw::solid(edge));
+                        ui.c.fill_rect(x, r.y + r.h - 1.0, 3.0f32.min(r.x + r.w - x), 1.0, &glove_paint::draw::solid(edge));
+                        x += 6.0;
+                    }
+                    let mut y = r.y;
+                    while y < r.y + r.h {
+                        ui.c.fill_rect(r.x, y, 1.0, 3.0f32.min(r.y + r.h - y), &glove_paint::draw::solid(edge));
+                        ui.c.fill_rect(r.x + r.w - 1.0, y, 1.0, 3.0f32.min(r.y + r.h - y), &glove_paint::draw::solid(edge));
+                        y += 6.0;
+                    }
+                }
+            }
             "icon" => {
                 let s = n.num("size").unwrap_or(48.0);
                 let (w, h) = (self.width(ui, n, s), self.height(n, s));

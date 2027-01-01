@@ -39,6 +39,7 @@ pub const TAG_ALIASES: &[(&str, &str)] = &[
     ("lista", "list"),
     ("progresso", "progress"),
     ("icone", "icon"),
+    ("segmento", "segment"),
     ("separador", "separator"),
     ("espaco", "spacer"),
     ("imagem", "image"),

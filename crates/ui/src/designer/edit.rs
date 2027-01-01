@@ -38,7 +38,8 @@ pub fn snippet(tag: &str) -> String {
         "checkbox" => r#"<checkbox text="Opção"/>"#.into(),
         "radio" => r#"<radio items="Primeira|Segunda"/>"#.into(),
         "dropdown" => r#"<dropdown items="Primeira|Segunda" width="160"/>"#.into(),
-        "segmented" => r#"<segmented items="Primeira|Segunda|Terceira" selected="0"/>"#.into(),
+        "segmented" => "<segmented selected=\"0\">\n<segment text=\"Primeira\"/>\n<segment text=\"Segunda\"/>\n<segment text=\"Terceira\"/>\n</segmented>".into(),
+        "segment" => r#"<segment text="Segmento"/>"#.into(),
         "slider" => r#"<slider min="0" max="100" value="50" width="200"/>"#.into(),
         "list" => r#"<list items="Um|Dois|Três" width="200" height="90"/>"#.into(),
         "progress" => r#"<progress value="0.5" width="200"/>"#.into(),
@@ -395,7 +396,7 @@ mod tests {
 
     #[test]
     fn cada_componente_novo_e_valido() {
-        for (tag, _) in crate::form::TAGS.iter().filter(|(t, _)| !matches!(*t, "screen" | "tab" | "variant" | "set" | "menubar" | "menu" | "item" | "style")) {
+        for (tag, _) in crate::form::TAGS.iter().filter(|(t, _)| !matches!(*t, "screen" | "tab" | "segment" | "variant" | "set" | "menubar" | "menu" | "item" | "style")) {
             let form = f(SRC);
             let e = insert(SRC, &form, Drop { parent: 0, index: 0 }, &snippet(tag));
             assert!(Form::parse(&e.text).is_ok(), "{tag}: {}", e.text);

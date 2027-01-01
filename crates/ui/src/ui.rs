@@ -3209,6 +3209,15 @@ impl<'a> Ui<'a> {
         self.segments(Rect::new(r.x, r.y, total, r.h), &segs, &widths, None, enabled)
     }
 
+    /// Segmented with texts in `r` (its width is the one of the labels), one of them chosen,
+    /// some maybe off: the segment clicked.
+    pub fn segmented_text_at(&mut self, r: Rect, labels: &[&str], selected: Option<usize>, enabled: &[bool]) -> Option<usize> {
+        let widths: Vec<f32> = labels.iter().map(|l| (self.fonts.measure(l, 12.0, false) + 24.0).round()).collect();
+        let total: f32 = widths.iter().sum();
+        let segs: Vec<SegLabel> = labels.iter().map(|l| SegLabel::Text(l)).collect();
+        self.segments(Rect::new(r.x, r.y, total, r.h), &segs, &widths, selected, enabled)
+    }
+
     /// How wide `segmented_text_in` comes out for these labels.
     pub fn segmented_text_width(&self, labels: &[&str]) -> f32 {
         labels.iter().map(|l| (self.fonts.measure(l, 12.0, false) + 24.0).round()).sum()
