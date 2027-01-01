@@ -1103,6 +1103,20 @@ mod tests {
     }
 
     #[test]
+    fn the_foreach_of_java_goes_field_by_field() {
+        let mut d = CodeDoc::new("");
+        d.insert_snippet("for (${1:iterable_type} ${2:iterable_element} : ${3:iterable}) {\n\t$TM_SELECTED_TEXT${0}\n}", &vars);
+        d.insert("var");
+        d.tab();
+        assert_eq!({ let s = d.primary_sel(); d.slice(s.start(), s.end()) }, "iterable_element");
+        d.insert("campo");
+        d.tab();
+        assert_eq!({ let s = d.primary_sel(); d.slice(s.start(), s.end()) }, "iterable");
+        d.insert("campos.keySet()");
+        assert_eq!(d.text().lines().next(), Some("for (var campo : campos.keySet()) {"));
+    }
+
+    #[test]
     fn mirrors_are_typed_together() {
         let mut d = CodeDoc::new("");
         d.insert_snippet("for ${1:i} = 0; $1 < n; $1++", &vars);
