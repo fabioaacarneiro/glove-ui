@@ -83,6 +83,8 @@ pub const TAGS: &[(&str, &[&str])] = &[
     ("slider", &["min", "max", "value"]),
     ("list", &["items", "selected"]),
     ("progress", &["value"]),
+    ("image", &["src"]),
+    ("icon", &["name", "size"]),
     ("separator", &[]),
     ("spacer", &["size"]),
     // A variant of the screen for a size (the alternative layouts of Android): its `<set>`
@@ -290,6 +292,10 @@ pub struct Form {
     style_files: Vec<PathBuf>,
     /// The first button with `default="yes"` drawn in this frame (Enter clicks it).
     default_drawn: Option<usize>,
+    /// The pictures of the `<image>`s: the ones the program gives (`set_image`, by id) and
+    /// the `src` files read (by path; none: it did not open).
+    images: HashMap<String, std::rc::Rc<glove_paint::Pixmap>>,
+    image_files: HashMap<PathBuf, Option<std::rc::Rc<glove_paint::Pixmap>>>,
     /// Drawing inside the scale of `resize="scale"` (the screen at the size of its file).
     scaled: bool,
 }
@@ -375,6 +381,11 @@ impl glove_layout::Measure for FormMeasure<'_> {
             }), drawn_h(22.0)),
             "textarea" | "list" | "output" => (fixed_w.unwrap_or(max_w.min(400.0)), n.num("height").unwrap_or(if n.tag == "textarea" { 120.0 } else { 160.0 })),
             "separator" => (max_w.min(10000.0), 2.0),
+            "icon" => {
+                let s = n.num("size").unwrap_or(48.0);
+                (fixed_w.unwrap_or(s), n.num("height").unwrap_or(s))
+            }
+            "image" => (fixed_w.unwrap_or(max_w.min(160.0)), n.num("height").unwrap_or(120.0)),
             "spacer" => {
                 let t = n.num("size").unwrap_or(8.0);
                 (t, t)
@@ -436,6 +447,8 @@ impl Form {
             sizes: HashMap::new(),
             scroll: HashMap::new(),
             default_drawn: None,
+            images: HashMap::new(),
+            image_files: HashMap::new(),
             events: Vec::new(),
             design: false,
             rects: Vec::new(),
@@ -708,6 +721,37 @@ impl Form {
             o.text.push_str(text);
         }
         true
+    }
+
+    /// Gives an `<image>` its picture (PNG, JPEG…; it wins over the `src`). `false`: the id
+    /// does not exist or the bytes are not a picture.
+    pub fn set_image(&mut self, id: &str, bytes: &[u8]) -> bool {
+        if !self.ids.contains_key(id) {
+            return false;
+        }
+        match glove_paint::image::decode_bytes(bytes) {
+            Ok(p) => {
+                self.images.insert(id.to_string(), std::rc::Rc::new(p));
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    /// The picture of an `<image>`: the one the program gave, or its `src` (read once; a
+    /// relative path is next to the screen file).
+    fn picture(&mut self, i: usize) -> Option<std::rc::Rc<glove_paint::Pixmap>> {
+        let n = &self.nodes[i];
+        if let Some(p) = n.get("id").and_then(|id| self.images.get(id)) {
+            return Some(p.clone());
+        }
+        let src = n.get("src").filter(|s| !s.trim().is_empty())?;
+        let path = PathBuf::from(src);
+        let path = match (&self.style_dir, path.is_relative()) {
+            (Some(d), true) => d.join(path),
+            _ => path,
+        };
+        self.image_files.entry(path.clone()).or_insert_with(|| glove_paint::image::decode(&path).ok().map(std::rc::Rc::new)).clone()
     }
 
     /// Muda uma propriedade de um componente (`texto`, `itens`, `visivel`, `ativo`, `valor`,
@@ -1114,32 +1158,46 @@ impl Form {
                 let first = n.num("label-width");
                 let kids = n.children.clone();
                 let total = ui.available_width();
-                let gap = 8.0;
+                // The gaps the engine measures with: `spacing` between the columns and the rows
+                // (`spacing-v`: another one between the rows).
+                let gap = n.num("spacing").unwrap_or(glove_layout::build::GAP);
+                let gap_v = n.num("spacing-v").unwrap_or(gap);
                 let rest = match first {
                     Some(f) if cols > 1 => ((total - f - gap * (cols - 1) as f32) / (cols - 1) as f32).max(0.0),
                     _ => ((total - gap * (cols - 1) as f32) / cols as f32).max(0.0),
                 };
-                let spacing = n.num("spacing");
-                for row in kids.chunks(cols) {
-                    ui.horizontal(|ui| {
-                        ui.spacing(gap);
-                        for (k, &c) in row.iter().enumerate() {
-                            let w = if k == 0 { first.unwrap_or(rest) } else { rest };
-                            ui.column(w, |ui| {
-                                if let Some(s) = spacing {
-                                    ui.spacing(s);
-                                }
-                                // A primeira coluna com largura própria: os rótulos alinham à direita.
-                                if k == 0 && first.is_some() && self.nodes[c].tag == "label" {
-                                    let t = self.nodes[c].get("text").unwrap_or("").to_string();
-                                    ui.label_right(&t, w);
-                                } else {
-                                    self.draw(ui, c);
-                                }
-                            });
-                        }
-                    });
-                }
+                ui.column(total, |ui| {
+                    ui.spacing(gap_v);
+                    for row in kids.chunks(cols) {
+                        ui.horizontal(|ui| {
+                            ui.spacing(gap);
+                            for (k, &c) in row.iter().enumerate() {
+                                let w = if k == 0 { first.unwrap_or(rest) } else { rest };
+                                ui.column(w, |ui| {
+                                    // A primeira coluna com largura própria: os rótulos alinham à direita.
+                                    if k == 0 && first.is_some() && self.nodes[c].tag == "label" {
+                                        let nc = &self.nodes[c];
+                                        let own = nc.get("size").is_some() || nc.get("bold").is_some() || nc.get("color").is_some() || !node_style(&self.sheet, nc, crate::formcss::State::Normal).is_empty();
+                                        if own {
+                                            // Its size, weight and color, at the height the engine measured.
+                                            let mw = glove_layout::Measure::measure(&mut FormMeasure { nodes: &self.nodes, sheet: &self.sheet, fonts: ui.fonts, drawn: &self.drawn }, c, w).0.min(w);
+                                            ui.horizontal(|ui| {
+                                                ui.spacing(0.0);
+                                                ui.space(w - mw);
+                                                self.draw(ui, c);
+                                            });
+                                        } else {
+                                            let t = nc.get("text").unwrap_or("").to_string();
+                                            ui.label_right(&t, w);
+                                        }
+                                    } else {
+                                        self.draw(ui, c);
+                                    }
+                                });
+                            }
+                        });
+                    }
+                });
             }
             "panel" => {
                 let title = n.get("title").map(str::to_string);
@@ -1341,6 +1399,38 @@ impl Form {
             }
             "separator" => ui.separator(),
             "spacer" => ui.space(n.num("size").unwrap_or(8.0)),
+            "icon" => {
+                let s = n.num("size").unwrap_or(48.0);
+                let (w, h) = (self.width(ui, n, s), self.height(n, s));
+                let r = ui.alloc(w, h);
+                let side = s.min(r.w).min(r.h);
+                let icon = crate::app_icon(n.get("name").unwrap_or(""));
+                glove_paint::icons::draw(ui.c, ui.fonts, icon, (r.x + (r.w - side) / 2.0).round(), (r.y + (r.h - side) / 2.0).round(), side, None);
+            }
+            "image" => {
+                let (w, h) = (self.width(ui, n, 160.0), self.height(n, 120.0));
+                let r = ui.alloc(w, h);
+                let img = self.picture(i);
+                match img {
+                    Some(img) => {
+                        // Whole, in the middle of its area, as big as it fits.
+                        let k = (r.w / img.width() as f32).min(r.h / img.height() as f32);
+                        let (dw, dh) = (img.width() as f32 * k, img.height() as f32 * k);
+                        let (x, y) = (r.x + (r.w - dw) / 2.0, r.y + (r.h - dh) / 2.0);
+                        let s = ui.c.scale;
+                        let paint = glove_paint::tiny_skia::PixmapPaint { quality: glove_paint::tiny_skia::FilterQuality::Bicubic, ..Default::default() };
+                        let remap = std::mem::replace(&mut ui.c.dark_remap, false);
+                        ui.c.draw_pixmap_t((*img).as_ref(), &paint, glove_paint::tiny_skia::Transform::from_row(k * s, 0.0, 0.0, k * s, (x * s).round(), (y * s).round()));
+                        ui.c.dark_remap = remap;
+                    }
+                    // No picture (the designer, a src that did not open): its place.
+                    None if self.design => {
+                        let edge = ui.theme.separator;
+                        ui.c.stroke(glove_paint::draw::rrect(r.x + 0.5, r.y + 0.5, r.w - 1.0, r.h - 1.0, 4.0), &glove_paint::draw::solid(edge), 1.0);
+                    }
+                    None => {}
+                }
+            }
             _ => {}
         }
         None

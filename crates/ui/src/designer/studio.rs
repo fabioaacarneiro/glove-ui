@@ -129,7 +129,7 @@ pub fn palette() -> Vec<(&'static str, Vec<(&'static str, &'static str)>)> {
                 ("list", tr!("Lista")),
             ],
         ),
-        (tr!("Outros"), vec![("output", tr!("Saída")), ("progress", tr!("Progresso")), ("separator", tr!("Separador")), ("spacer", tr!("Espaço"))]),
+        (tr!("Outros"), vec![("output", tr!("Saída")), ("progress", tr!("Progresso")), ("image", tr!("Imagem")), ("icon", tr!("Ícone")), ("separator", tr!("Separador")), ("spacer", tr!("Espaço"))]),
         // The menus of the app, in the bar of Glove (drawn above the window).
         (tr!("Menus"), vec![("menu", tr!("Menu da barra")), ("menu-item", tr!("Item de menu")), ("submenu", tr!("Submenu")), ("menu-separator", tr!("Separador de menu"))]),
     ]

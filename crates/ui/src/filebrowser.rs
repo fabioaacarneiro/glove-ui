@@ -72,6 +72,65 @@ pub struct FileBrowser {
     volumes: Option<(std::time::Instant, Vec<glove_config::discos::Mount>, Vec<glove_config::discos::Unmounted>)>,
     /// A disk being mounted (udisks may be asking the admin password): its device and the answer.
     mounting: Option<(String, std::sync::mpsc::Receiver<Result<PathBuf, String>>)>,
+    /// The file chosen, shown in a column of its own after the folders (as the Finder does).
+    preview: Option<Preview>,
+}
+
+/// The preview of the file chosen: its picture (read in a thread, made small), its size on
+/// the disk and, for a picture, its size in pixels.
+struct Preview {
+    path: PathBuf,
+    bytes: Option<u64>,
+    reading: Option<std::sync::mpsc::Receiver<Option<(glove_paint::Pixmap, u32, u32)>>>,
+    image: Option<(glove_paint::Pixmap, u32, u32)>,
+}
+
+/// The longest side of a preview picture, in pixels (a photo of 5K is read once and made this
+/// small: drawn at every frame, the whole one would weigh).
+const PREVIEW_PX: u32 = 480;
+
+impl Preview {
+    fn new(path: PathBuf) -> Self {
+        let bytes = std::fs::metadata(&path).ok().map(|m| m.len());
+        let reading = glove_paint::image::format_of(&path).map(|_| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let p = path.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(glove_paint::image::decode(&p).ok().map(|img| {
+                    let (w, h) = (img.width(), img.height());
+                    (shrink(img, PREVIEW_PX), w, h)
+                }));
+            });
+            rx
+        });
+        Preview { path, bytes, reading, image: None }
+    }
+}
+
+/// A picture made as small as `max` on its longest side (smaller ones as they are).
+fn shrink(img: glove_paint::Pixmap, max: u32) -> glove_paint::Pixmap {
+    let (w, h) = (img.width(), img.height());
+    if w.max(h) <= max {
+        return img;
+    }
+    let k = max as f32 / w.max(h) as f32;
+    let (nw, nh) = (((w as f32 * k).round() as u32).max(1), ((h as f32 * k).round() as u32).max(1));
+    let Some(mut out) = glove_paint::Pixmap::new(nw, nh) else { return img };
+    let paint = glove_paint::tiny_skia::PixmapPaint { quality: glove_paint::tiny_skia::FilterQuality::Bicubic, ..Default::default() };
+    out.draw_pixmap(0, 0, img.as_ref(), &paint, glove_paint::tiny_skia::Transform::from_scale(k, k), None);
+    out
+}
+
+/// "12 KB", "1,5 MB" (as the Finder: 1000 to the kilobyte).
+fn size_label(b: u64) -> String {
+    let v = glove_config::virgula();
+    let one = |x: f64, unit: &str| if x >= 100.0 || (x.fract() * 10.0).round() == 0.0 { format!("{} {unit}", x.round() as u64) } else { format!("{}{v}{} {unit}", x.trunc() as u64, ((x.fract() * 10.0).round() as u64).min(9)) };
+    match b {
+        0..1000 => tr!("{} bytes", b),
+        1000..1_000_000 => one(b as f64 / 1e3, "KB"),
+        1_000_000..1_000_000_000 => one(b as f64 / 1e6, "MB"),
+        _ => one(b as f64 / 1e9, "GB"),
+    }
 }
 
 /// Tamanho da folha dentro de uma janela `(w, h)`: o que o usuário pediu (ou o
@@ -188,7 +247,7 @@ impl FileBrowser {
 
     fn new(mode: Mode, dir: Option<PathBuf>, name: String, filter: &[&str]) -> Self {
         let dir = dir.filter(|d| d.is_dir()).unwrap_or_else(home);
-        Self { mode, columns: vec![dir], selected: None, name, filter: filter.iter().map(|s| s.to_lowercase()).collect(), scroll: vec![0.0], error: None, first: true, new_folder: None, new_folder_first: false, new_folder_fresh: false, listing: Default::default(), whole_window: false, grown_from: None, labels: None, sheet_size: None, grip: None, native_key: None, formats: Vec::new(), format: 0, volumes: None, mounting: None }
+        Self { mode, columns: vec![dir], selected: None, name, filter: filter.iter().map(|s| s.to_lowercase()).collect(), scroll: vec![0.0], error: None, first: true, new_folder: None, new_folder_first: false, new_folder_fresh: false, listing: Default::default(), whole_window: false, grown_from: None, labels: None, sheet_size: None, grip: None, native_key: None, formats: Vec::new(), format: 0, volumes: None, mounting: None, preview: None }
     }
 
     /// The same request, for the window of its own (Open or Save in a new window, in the
@@ -412,6 +471,71 @@ impl Ui<'_> {
     ///
     /// Janela pequena demais para a folha (um painel, como o do Vídeo): ela cresce
     /// enquanto a folha está aberta e volta ao tamanho de antes ao fechar.
+    /// The column of the file chosen: its picture (or its icon), its name, its kind and size.
+    fn file_preview(&mut self, fb: &mut FileBrowser, r: Rect, ink: glove_paint::Color) {
+        let Some(pv) = fb.preview.as_mut() else { return };
+        if let Some(rx) = &pv.reading {
+            match rx.try_recv() {
+                Ok(img) => {
+                    pv.image = img;
+                    pv.reading = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => self.redraw = true,
+                Err(_) => pv.reading = None,
+            }
+        }
+        let pad = 14.0;
+        let bw = r.w - 2.0 * pad;
+        let bh = (r.h * 0.55).min(bw).max(48.0);
+        let (bx, by) = (r.x + pad, r.y + pad);
+        match &pv.image {
+            Some((img, _, _)) => {
+                let k = (bw / img.width() as f32).min(bh / img.height() as f32).min(1.5);
+                let (dw, dh) = (img.width() as f32 * k, img.height() as f32 * k);
+                let (x, y) = (bx + (bw - dw) / 2.0, by + (bh - dh) / 2.0);
+                let s = self.c.scale;
+                let paint = glove_paint::tiny_skia::PixmapPaint { quality: glove_paint::tiny_skia::FilterQuality::Bicubic, ..Default::default() };
+                let remap = std::mem::replace(&mut self.c.dark_remap, false);
+                self.c.draw_pixmap_t(img.as_ref(), &paint, glove_paint::tiny_skia::Transform::from_row(k * s, 0.0, 0.0, k * s, (x * s).round(), (y * s).round()));
+                self.c.dark_remap = remap;
+            }
+            None => {
+                let side = 64.0f32.min(bw);
+                icons::draw_bare(self.c, self.fonts, icon_for(&pv.path, false), (bx + (bw - side) / 2.0).round(), (by + (bh - side) / 2.0).round(), side, None);
+            }
+        }
+        let name = pv.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let mut y = by + bh + 16.0;
+        for line in glove_paint::chrome::wrap_two_lines(self.fonts, &name, 12.0, true, bw).iter().take(2) {
+            let l = self.fonts.ellipsize(line, 12.0, true, bw);
+            let w = self.fonts.measure(&l, 12.0, true);
+            self.fonts.draw(self.c, &l, (bx + (bw - w) / 2.0).round(), y, 12.0, true, ink);
+            y += 15.0;
+        }
+        let ext = pv.path.extension().map(|e| e.to_string_lossy().to_uppercase()).unwrap_or_default();
+        let kind = match (&pv.image, ext.as_str()) {
+            (Some(_), "JPG") => tr!("Imagem {}", "JPEG").to_string(),
+            (Some(_), e) => tr!("Imagem {}", e).to_string(),
+            (None, "") => tr!("Documento").to_string(),
+            (None, e) => tr!("Documento {}", e).to_string(),
+        };
+        let mut lines = vec![kind];
+        if let Some((_, w, h)) = &pv.image {
+            lines.push(format!("{w} × {h}"));
+        }
+        if let Some(b) = pv.bytes {
+            lines.push(size_label(b));
+        }
+        let dim = rgba(120, 120, 126, 255);
+        y += 4.0;
+        for l in lines {
+            let l = self.fonts.ellipsize(&l, 11.0, false, bw);
+            let w = self.fonts.measure(&l, 11.0, false);
+            self.fonts.draw(self.c, &l, (bx + (bw - w) / 2.0).round(), y, 11.0, false, dim);
+            y += 14.0;
+        }
+    }
+
     pub fn file_sheet(&mut self, fb: &mut FileBrowser) -> Option<Choice> {
         // In the Glove, Open and Save are a window of their own, tied to this one (as the
         // alerts): the choice comes back here, in a later frame.
@@ -577,10 +701,15 @@ impl Ui<'_> {
             py += ROW + 2.0;
         }
 
-        // Colunas: mostra as últimas que cabem.
+        // Colunas: mostra as últimas que cabem. A file chosen: a column more, its preview.
         let area_x = body.x + SIDE_W + 1.0;
         let fit = (((body.w - SIDE_W - 1.0) / COL_W).floor() as usize).max(1);
-        let first = fb.columns.len().saturating_sub(fit);
+        let chosen_file = fb.selected.clone().filter(|p| !p.is_dir());
+        if fb.preview.as_ref().map(|p| &p.path) != chosen_file.as_ref() {
+            fb.preview = chosen_file.map(Preview::new);
+        }
+        let with_preview = fb.preview.is_some() && fit >= 2;
+        let first = (fb.columns.len() + with_preview as usize).saturating_sub(fit).min(fb.columns.len().saturating_sub(1));
         let cols = fb.columns.clone();
         let mut click: Option<(usize, PathBuf, bool, bool)> = None;
         for (ci, dir) in cols.iter().enumerate().skip(first) {
@@ -621,6 +750,13 @@ impl Ui<'_> {
                 }
             }
             self.c.vline(x + COL_W - 1.0, body.y, body.h, rgba(200, 200, 206, 255));
+        }
+        if with_preview {
+            let x = area_x + (fb.columns.len() - first) as f32 * COL_W;
+            let r = Rect::new(x, body.y, body.x + body.w - x, body.h);
+            if r.w >= 100.0 {
+                self.file_preview(fb, r, ink);
+            }
         }
         // The arrow keys walk the columns (not while naming a new folder).
         if click.is_none() && fb.new_folder.is_none() {

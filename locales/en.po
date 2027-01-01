@@ -1008,3 +1008,12 @@ msgstr "Close Tab"
 
 msgid "terminal"
 msgstr "terminal"
+
+msgid "Imagem {}"
+msgstr "{} Image"
+
+msgid "Documento {}"
+msgstr "{} Document"
+
+msgid "{} bytes"
+msgstr "{} bytes"

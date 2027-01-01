@@ -42,6 +42,8 @@ pub fn snippet(tag: &str) -> String {
         "slider" => r#"<slider min="0" max="100" value="50" width="200"/>"#.into(),
         "list" => r#"<list items="Um|Dois|Três" width="200" height="90"/>"#.into(),
         "progress" => r#"<progress value="0.5" width="200"/>"#.into(),
+        "image" => r#"<image src="" width="160" height="120"/>"#.into(),
+        "icon" => r#"<icon name="glove.Files" size="48"/>"#.into(),
         "grid" => r#"<grid columns="2"/>"#.into(),
         "panel" => r#"<panel title="Painel"/>"#.into(),
         "tab" => r#"<tab title="Aba"/>"#.into(),

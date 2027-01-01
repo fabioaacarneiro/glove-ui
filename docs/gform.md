@@ -346,6 +346,8 @@ changes the base attributes, never the ones of a variant.
 | `<slider>` | `min`, `max`, `value` | `value(id)` |
 | `<list>` | `items`, `selected` | `selected(id)` |
 | `<progress>` | `value` (0…1) | — |
+| `<image>` | `src` (a picture file; relative: next to the screen) | the code can give it one with `set_image(id, bytes)` |
+| `<icon>` | `name` (an app id, as `glove.Files`), `size` (48) | — |
 | `<separator>` | — | — |
 | `<spacer>` | `size` | — |
 
@@ -373,6 +375,17 @@ that does not start as the old one did, a new run, starts at the top and follows
 ```rust
 form.set_output("log", &job.output());
 ```
+
+**`<image>` and `<icon>`.** An `<image>` shows a picture whole, as big as its area allows, in
+the middle of it, and in its own colors in the dark mode too. Its `src` is read once. A picture
+the program decides while running (the About This Computer shows a notebook or a desktop by
+what the machine is) goes in with `set_image(id, bytes)`, which wins over the `src`:
+
+```rust
+form.set_image("device", include_bytes!("../assets/notebook.png"));
+```
+
+An `<icon>` draws the icon of an app by its id, the one the dock and the menus show.
 
 `color` takes `#rrggbb` or a color of the theme: `theme.accent`, `theme.text`,
 `theme.text-dim`, `theme.separator`. With the theme colors, the screen follows the light and
@@ -608,6 +621,7 @@ values beside it. The completion of Glove Code offers the same values.
 | `set(id, attr, value)` | Changes any attribute while running, for example `set("save", "enabled", "no")` or `set("status", "text", "Saved")`. Portuguese names work here too. |
 | `set_text(id, text)` | Sets the text of a label or a button, or the value of a field. |
 | `set_output(id, text)` | The text of an `<output>` (without laying the screen out again). |
+| `set_image(id, bytes)` | The picture of an `<image>` (PNG, JPEG…). |
 | `window()` | The size, minimum and resizable flag the `<screen>` asks for. |
 | `set_rtl(true)` | Lays the screen out right to left. |
 | `build_problems()`, `layout_problems()` | What the engine could not understand: an unknown id, a bad value, a circle of rules. |
