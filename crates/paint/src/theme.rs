@@ -133,6 +133,53 @@ pub fn visual() -> Visual {
     }
 }
 
+/// Light or dark chosen by an app for itself (a setting of its own, as the Glove Code's Tema:
+/// Claro/Escuro): follow the system (the default), or always the light or the dark look.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Shade {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+static SHADE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+static RELOAD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Fixes light or dark for this process. It can change while the app runs: the window takes
+/// the theme again at the next frame.
+pub fn set_shade(s: Shade) {
+    if SHADE.swap(s as u8, std::sync::atomic::Ordering::Relaxed) != s as u8 {
+        RELOAD.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+pub fn shade() -> Shade {
+    match SHADE.load(std::sync::atomic::Ordering::Relaxed) {
+        1 => Shade::Light,
+        2 => Shade::Dark,
+        _ => Shade::System,
+    }
+}
+
+/// The shade changed since the last call (the runner reloads the theme).
+pub fn take_reload() -> bool {
+    RELOAD.swap(false, std::sync::atomic::Ordering::Relaxed)
+}
+
+impl Shade {
+    /// The variant in the shade asked: the dark one is the Modern Dark (the only dark look),
+    /// and its light one the Modern.
+    pub fn apply(self, chosen: Variant) -> Variant {
+        match self {
+            Shade::System => chosen,
+            Shade::Light if chosen == Variant::ModernoEscuro => Variant::Moderno,
+            Shade::Dark if chosen != Variant::ModernoEscuro => Variant::ModernoEscuro,
+            _ => chosen,
+        }
+    }
+}
+
 impl Visual {
     /// A variante das Preferências ajustada ao visual pedido pelo app.
     pub fn apply(self, chosen: Variant) -> Variant {
