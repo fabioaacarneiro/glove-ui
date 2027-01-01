@@ -1098,13 +1098,13 @@ impl Studio {
     pub(super) fn menu_inspector(&mut self, ui: &mut Ui, r: Rect, i: usize) {
         let t = ui.theme.clone();
         let Some(f) = self.form.as_ref() else { return };
-        let n = f.nodes()[i].clone();
+        let n = f.written(i);
         let mb = f.menubar();
         let top = n.parent == mb && n.tag == "menu";
         let warns: Vec<String> = f.menu_problems().iter().filter(|p| p.node() == i).map(|p| menu_warning(f, p)).collect();
         let keys: &[&str] = match n.tag.as_str() {
             "menu" => &["title", "id"],
-            "item" => &["text", "id"],
+            "item" => &["text", "id", "action", "target", "value", "checked"],
             _ => &[],
         };
         if self.fields_for != Some(n.start) {
@@ -1162,6 +1162,10 @@ impl Studio {
                         let label = |k: &str| match k {
                             "title" => tr!("Título"),
                             "text" => tr!("Texto"),
+                            "action" => tr!("Ação"),
+                            "target" => tr!("Alvo"),
+                            "value" => tr!("Valor"),
+                            "checked" => tr!("Marcado"),
                             _ => "id",
                         };
                         let role_fixed = top && n.attr("role").is_some();

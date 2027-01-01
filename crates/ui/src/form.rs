@@ -667,6 +667,16 @@ impl Form {
         self.state.insert(i, s);
     }
 
+    /// A node with its attributes as the file writes them (a binding as `@id`, not its value
+    /// now; no variant applied): what the designer shows and edits.
+    pub fn written(&self, i: usize) -> Node {
+        let mut n = self.nodes[i].clone();
+        if let Some(b) = self.base.get(i) {
+            n.attrs.clone_from(b);
+        }
+        n
+    }
+
     /// The item whose value (or label) is the `value` of a list (the first one there, of
     /// `value="A|B"`).
     fn item_of_value(n: &Node) -> Option<usize> {

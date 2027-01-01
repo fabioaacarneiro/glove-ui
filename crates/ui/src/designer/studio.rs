@@ -2963,7 +2963,7 @@ impl Studio {
         if is_menu_part(f, i) {
             return self.menu_inspector(ui, r, i);
         }
-        let n = f.nodes()[i].clone();
+        let n = f.written(i);
         let in_constraint = self.constraint_parent(i).is_some();
         let own: &[&str] = TAGS.iter().find(|(tg, _)| *tg == n.tag).map_or(&[], |(_, a)| a);
         let filter = self.filter.to_lowercase();
