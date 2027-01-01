@@ -105,6 +105,10 @@ pub struct CodeDoc {
     pub pairs: Vec<(char, char)>,
     /// Tab right before a closing bracket or quote jumps over it (Tab Out).
     pub tab_out: bool,
+    /// Enter in a statement not finished (no `;`, `{`, `}`) goes on two levels deeper, and
+    /// after the `;` back to where the statement began, as the Eclipse does (the languages of
+    /// braces and semicolons: Java, C, C#…).
+    pub continuation: bool,
     /// The snippet being filled (Tab goes to its next field).
     pub snippet: Option<ops::SnippetSession>,
     /// Folded regions: (end of the header line, end of the last hidden line), following the edits.
@@ -170,6 +174,7 @@ impl CodeDoc {
             reveal: false,
             pairs: DEFAULT_PAIRS.to_vec(),
             tab_out: true,
+            continuation: false,
             snippet: None,
             folds: Vec::new(),
             marks: Vec::new(),
@@ -720,7 +725,25 @@ impl CodeDoc {
                     break;
                 }
             }
-            let prev = d.rope.slice(ls..s.start()).to_string().chars().rev().find(|c| !c.is_whitespace());
+            let before = d.rope.slice(ls..s.start()).to_string();
+            let prev = before.chars().rev().find(|c| !c.is_whitespace());
+            if d.continuation && !matches!(prev, Some('{' | '(' | '[' | ':')) {
+                let head = d.statement_start(line);
+                if !statement_done(&before) {
+                    if head == line {
+                        let t = before.trim_start();
+                        // `if (…)`, `else`, `for (…)`: the body one level in; else the rest of
+                        // the statement two.
+                        let control = ["if ", "if(", "else", "for ", "for(", "while ", "while(", "do"].iter().any(|k| t.starts_with(k));
+                        indent.push_str(&unit);
+                        if !control {
+                            indent.push_str(&unit);
+                        }
+                    }
+                } else if head != line {
+                    indent = d.indent_of(head);
+                }
+            }
             let base = indent.clone();
             if matches!(prev, Some('{' | '(' | '[' | ':')) {
                 indent.push_str(&unit);
@@ -747,6 +770,26 @@ impl CodeDoc {
             }
         }
     }
+    /// The leading blanks of a line.
+    fn indent_of(&self, line: usize) -> String {
+        self.rope.slice(self.line_start(line)..self.line_end(line)).chars().take_while(|c| *c == ' ' || *c == '\t').collect()
+    }
+
+    /// The first line of the statement `line` is in: back over the lines above that did not
+    /// finish (a long chain of calls, arguments on several lines).
+    fn statement_start(&self, line: usize) -> usize {
+        let mut l = line;
+        for _ in 0..200 {
+            let Some(p) = (0..l).rev().take(50).find(|&p| !self.rope.slice(self.line_start(p)..self.line_end(p)).to_string().trim().is_empty()) else { break };
+            let text = self.rope.slice(self.line_start(p)..self.line_end(p)).to_string();
+            if statement_done(&text) {
+                break;
+            }
+            l = p;
+        }
+        l
+    }
+
     /// What one level of indent is in this document.
     pub fn indent_unit(&self) -> String {
         if self.soft_tabs {
@@ -1284,6 +1327,21 @@ impl CodeDoc {
     }
 }
 
+/// The line finishes its statement (or is not code: a comment, an annotation, a label).
+fn statement_done(line: &str) -> bool {
+    let t = line.trim();
+    if t.is_empty() || t.starts_with("//") || t.starts_with("/*") || t.starts_with('*') || t.starts_with('#') || t.ends_with("*/") {
+        return true;
+    }
+    // `@Test`, `@RequestMapping("/x")`: an annotation stands alone.
+    if t.starts_with('@') && !t.contains(" = ") {
+        return true;
+    }
+    // A comment at the end does not count.
+    let code = t.split(" //").next().unwrap_or(t).trim_end();
+    matches!(code.chars().last(), Some(';' | '{' | '}' | ',' | ':'))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1449,6 +1507,42 @@ mod tests {
         let mut d = doc("    if x {|");
         d.newline();
         assert_eq!(shown(&d), "    if x {\n        |");
+    }
+
+    #[test]
+    fn enter_in_a_statement_not_finished_goes_deeper_as_the_eclipse() {
+        // The first break of the statement: two levels in.
+        let mut d = doc("    mvc.perform(post(\"/x\"))|");
+        d.continuation = true;
+        d.newline();
+        assert_eq!(shown(&d), "    mvc.perform(post(\"/x\"))\n            |");
+        // The next lines of it keep that place.
+        let mut d = doc("    mvc.perform(post(\"/x\"))\n            .contentType(JSON)|");
+        d.continuation = true;
+        d.newline();
+        assert_eq!(shown(&d), "    mvc.perform(post(\"/x\"))\n            .contentType(JSON)\n            |");
+        // After the `;`, back to where it began.
+        let mut d = doc("    mvc.perform(post(\"/x\"))\n            .andExpect(ok());|");
+        d.continuation = true;
+        d.newline();
+        assert_eq!(shown(&d), "    mvc.perform(post(\"/x\"))\n            .andExpect(ok());\n    |");
+        // A finished line, an annotation and an `if`: as before, and one level for the body.
+        let mut d = doc("    @Test\n    int a = 1;|");
+        d.continuation = true;
+        d.newline();
+        assert_eq!(shown(&d), "    @Test\n    int a = 1;\n    |");
+        let mut d = doc("    @Test|");
+        d.continuation = true;
+        d.newline();
+        assert_eq!(shown(&d), "    @Test\n    |");
+        let mut d = doc("    if (x)|");
+        d.continuation = true;
+        d.newline();
+        assert_eq!(shown(&d), "    if (x)\n        |");
+        // Off (the other languages): the indent of the line.
+        let mut d = doc("    x = foo|");
+        d.newline();
+        assert_eq!(shown(&d), "    x = foo\n    |");
     }
 
     #[test]
