@@ -902,6 +902,9 @@ impl Ui<'_> {
         if c.gutter_bg != c.bg {
             self.c.fill_rect(r.x, r.y, gutter_w, r.h, &solid(c.gutter_bg));
         }
+        // The rows stop where the text does: a long line went on under the minimap and the
+        // scrollbar (which has no background of its own), up to the edge of the editor.
+        let rows_clip = self.clip_to(Rect::new(r.x, r.y, gutter_w + text_r.w, r.h));
         let first = (st.scroll_y / lh).floor() as usize;
         let count = (r.h / lh).ceil() as usize + 1;
         let last = (first + count).min(rows);
@@ -1169,6 +1172,7 @@ impl Ui<'_> {
             }
             self.c.fill_rect(r.x, r.y + sticky_h, gutter_w + text_r.w, 1.0, &solid(c.guide_active));
         }
+        self.c.set_clip(rows_clip);
         // The minimap: each char a pixel wide, each row two pixels high, in the colors of the text.
         if mm_w > 0.0 {
             self.c.fill_rect(mm_r.x, mm_r.y, mm_r.w, mm_r.h, &solid(c.bg));
