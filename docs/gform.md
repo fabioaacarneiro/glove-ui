@@ -349,6 +349,9 @@ changes the base attributes, never the ones of a variant.
 | `<progress>` | `value` (0…1) | — |
 | `<image>` | `src` (a picture file; relative: next to the screen) | the code can give it one with `set_image(id, bytes)` |
 | `<icon>` | `name` (an app id, as `glove.Files`), `size` (48) | — |
+| `<charmap>` | `range`, `font`, `cell` (34), `size`, `copy` (`double`, `no`) | its character: `@id`, `@id.code`, `@id.count` |
+| `<glyph>` | `text` (one character), `font`, `size`, `lines` | — |
+| `<keyboard>` | `layout` (`auto`, `br`, `us`), `target` (a field) | — |
 | `<separator>` | — | — |
 | `<spacer>` | `size` | — |
 
@@ -625,6 +628,64 @@ The designer shows a closed attribute as a list to choose from, so no value can 
 that list, "—" means not written, the default. An open attribute is a field with a ▾ list of its
 values beside it. The completion of Glove Code offers the same values.
 
+## 11e. A screen that works with no code
+
+A screen can do what it is for by itself: its components read each other (**bindings**), and
+buttons and menu items do things (**actions**). The code is left for what only code does
+(install a font, run a command).
+
+**Bindings.** An attribute that starts with `@` takes the value of another component, at each
+frame; `{@…}` inside a text puts the value there.
+
+| Written | The value |
+|---|---|
+| `@id` | the item chosen of a list, dropdown, radio or segmented (its value: after `=` in `items`, or the `value` of the `<segment>`), the text of a field, the character of a `<charmap>`, `yes`/`no` of a checkbox |
+| `@id.index`, `@id.text` | the position of the item chosen, its label |
+| `@id.count` | how many items (the characters of a `<charmap>`) |
+| `@id.code` | the code of the first character: `U+0041` |
+| `@id.copied` | `yes` when the character of the `<charmap>` was copied |
+| `@id=v`, `@id!=v` | `yes`/`no`: the value (or the position) is `v` |
+
+`visible`, `enabled` and `checked` take them as yes/no (`visible="@modes=1"` shows the
+component while the second segment is chosen; a menu item `checked="@modes=1"` has the mark).
+
+**Items with values.** `items="Greek=U+0391-U+03C9|Arrows=U+2190-U+21FF"`: the list shows the
+label, the binding gives the value. `value="DejaVu Sans"` chooses the item with that value (or
+label) when the screen opens.
+
+**Actions.** A `<button>` or a menu `<item>` with `action`:
+
+| `action` | Does |
+|---|---|
+| `copy` | copies the value of the `target` (ids: the first one shown that has a value) |
+| `clear` | empties the `target` field (or the choice of a list, of a `<charmap>`) |
+| `select` | chooses in the `target` the item whose value, label or position is `value` |
+| `type` | types `value` at the end of the `target` field |
+| `close` | closes the window |
+
+**Sources.** `source="fonts"` fills a list or dropdown with the font families installed (read
+in a thread). `refresh(id, Some("Family"))` reads it again and chooses one.
+
+**The components of characters.**
+
+- `<charmap>`: the characters of `range` in cells to choose (a click chooses, a double click
+  copies; `copy="no"`: it does not). `range`: `U+0021-U+007E`, `0x391-0x3C9`, `A-Z`, several
+  with commas, or a binding (`range="@blocks"`); empty, with a `font`: every character of the
+  font. `font`: a family (`font="@fonts"`), empty: the font of the interface.
+- `<glyph>`: one character big (`text="@map"`), in its `font`; `lines="yes"` draws the lines of
+  the font: ascent, capitals, x height, baseline and descent.
+- `<keyboard>`: the keyboard on the screen in the layout of Glove (`layout="auto"`) or `br`/
+  `us`, with Shift, space and erase; a key clicked types into the `target` field, and a key
+  typed on the real keyboard lights.
+
+```xml
+<list id="blocks" items="Basic Latin=U+0021-U+007E|Greek=U+0391-U+03C9" selected="0" …/>
+<charmap id="map" range="@blocks" …/>
+<glyph id="big" text="@map" …/>
+<label id="code" text="@map.code" …/>
+<button id="copy" text="Copy" action="copy" target="map" enabled="@map" …/>
+```
+
 ## 12. The API (`glove_ui::form::Form`)
 
 | Call | Does |
@@ -637,6 +698,9 @@ values beside it. The completion of Glove Code offers the same values.
 | `set_text(id, text)` | Sets the text of a label or a button, or the value of a field. |
 | `set_output(id, text)` | The text of an `<output>` (without laying the screen out again). |
 | `set_image(id, bytes)` | The picture of an `<image>` (PNG, JPEG…). |
+| `value_of("id.code")` | The value of a binding (11e). |
+| `select_value(id, v)` | Chooses the item whose value, label or position is `v`. |
+| `refresh(id, select)` | Reads the `source` of a list again. |
 | `window()` | The size, minimum and resizable flag the `<screen>` asks for. |
 | `set_rtl(true)` | Lays the screen out right to left. |
 | `build_problems()`, `layout_problems()` | What the engine could not understand: an unknown id, a bad value, a circle of rules. |

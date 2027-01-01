@@ -27,6 +27,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::{Rect, TextBuffer, Ui};
+
+mod live;
+use live::{labels_of, CharMap, Keys};
 use glove_paint::Color;
 
 /// Um erro no `.gform`, com o lugar (linha e coluna a partir de 1).
@@ -66,7 +69,7 @@ pub const TAGS: &[(&str, &[&str])] = &[
     ("title", &["text", "color"]),
     ("small", &["text", "color"]),
     ("paragraph", &["text"]),
-    ("button", &["text", "default"]),
+    ("button", &["text", "default", "action", "target", "value"]),
     ("field", &["value"]),
     ("password", &["value"]),
     ("search", &["value", "placeholder"]),
@@ -76,16 +79,19 @@ pub const TAGS: &[(&str, &[&str])] = &[
     ("output", &["value"]),
     ("checkbox", &["text", "checked"]),
     ("radio", &["items", "selected"]),
-    ("dropdown", &["items", "selected"]),
+    ("dropdown", &["items", "selected", "value", "source"]),
     // A row of segments, one of them chosen (the look of the tabs, without the pages: the code
     // shows what goes with each one).
     ("segmented", &["items", "selected"]),
-    ("segment", &["text"]),
+    ("segment", &["text", "value"]),
     ("slider", &["min", "max", "value"]),
-    ("list", &["items", "selected"]),
+    ("list", &["items", "selected", "value", "source"]),
     ("progress", &["value"]),
     ("image", &["src"]),
     ("icon", &["name", "size"]),
+    ("charmap", &["range", "font", "cell", "size", "copy"]),
+    ("glyph", &["text", "font", "size", "lines"]),
+    ("keyboard", &["layout", "target"]),
     ("separator", &[]),
     ("spacer", &["size"]),
     // A variant of the screen for a size (the alternative layouts of Android): its `<set>`
@@ -100,7 +106,7 @@ pub const TAGS: &[(&str, &[&str])] = &[
     // The style of the screen: a small CSS (`formcss`), right inside `<screen>`: in a file of
     // its own (`src`, from the folder of the screen) or as the text of the tag.
     ("style", &["src"]),
-    ("item", &["text", "shortcut", "checked"]),
+    ("item", &["text", "shortcut", "checked", "action", "target", "value"]),
 ];
 
 /// The tags of the menus: the attributes of the layout do not go in them.
@@ -145,6 +151,11 @@ pub fn choices(tag: &str, attr: &str) -> Option<Choices> {
         "side" => Choices::Closed(&["start", "end", "top", "bottom"]),
         "role" => Choices::Closed(&["app", "window"]),
         "look" => Choices::Closed(&["classic", "modern", "modern-dark"]),
+        "action" => Choices::Closed(&["copy", "clear", "select", "type", "close"]),
+        "layout" if tag == "keyboard" => Choices::Closed(&["auto", "br", "us"]),
+        "lines" => Choices::Closed(YES_NO),
+        "copy" if tag == "charmap" => Choices::Closed(&["double", "no"]),
+        "source" => Choices::Closed(&["fonts"]),
         // Two of them together are allowed too ("start top").
         "gravity" | "align" => Choices::Open(ALIGN),
         "width" | "height" if tag != "screen" && tag != "variant" => Choices::Open(&["wrap", "fill", "match", "50%"]),
@@ -220,6 +231,8 @@ enum State {
     Num(f32),
     Index(usize),
     Pick(Option<usize>),
+    Chars(CharMap),
+    Keys(Keys),
 }
 
 /// What an `<output>` holds: its text, where it is scrolled, whether it follows the end, and
@@ -296,6 +309,8 @@ pub struct Form {
     /// The pictures of the `<image>`s: the ones the program gives (`set_image`, by id) and
     /// the `src` files read (by path; none: it did not open).
     images: HashMap<String, std::rc::Rc<glove_paint::Pixmap>>,
+    /// The sources of the lists and the fonts of the components that draw characters.
+    live: live::Sources,
     image_files: HashMap<PathBuf, Option<std::rc::Rc<glove_paint::Pixmap>>>,
     /// Drawing inside the scale of `resize="scale"` (the screen at the size of its file).
     scaled: bool,
@@ -387,6 +402,9 @@ impl glove_layout::Measure for FormMeasure<'_> {
                 (fixed_w.unwrap_or(s), n.num("height").unwrap_or(s))
             }
             "image" => (fixed_w.unwrap_or(max_w.min(160.0)), n.num("height").unwrap_or(120.0)),
+            "charmap" => (fixed_w.unwrap_or(max_w.min(360.0)), n.num("height").unwrap_or(200.0)),
+            "glyph" => (fixed_w.unwrap_or(84.0), n.num("height").unwrap_or(84.0)),
+            "keyboard" => (fixed_w.unwrap_or(max_w.min(560.0)), n.num("height").unwrap_or(220.0)),
             "spacer" => {
                 let t = n.num("size").unwrap_or(8.0);
                 (t, t)
@@ -449,6 +467,7 @@ impl Form {
             scroll: HashMap::new(),
             default_drawn: None,
             images: HashMap::new(),
+            live: Default::default(),
             image_files: HashMap::new(),
             events: Vec::new(),
             design: false,
@@ -638,12 +657,21 @@ impl Form {
             "checkbox" => State::Bool(n.yes("checked", false)),
             "item" if n.get("checked").is_some() => State::Bool(n.yes("checked", false)),
             "slider" => State::Num(n.num("value").unwrap_or(n.num("min").unwrap_or(0.0))),
-            "radio" | "dropdown" => State::Index(n.num("selected").map_or(0, |v| v as usize)),
+            "radio" | "dropdown" => State::Index(n.num("selected").map(|v| v as usize).or_else(|| Self::item_of_value(n)).unwrap_or(0)),
             "tabs" | "segmented" => State::Index(n.num("selected").map_or(0, |v| v as usize)),
-            "list" => State::Pick(n.num("selected").map(|v| v as usize)),
+            "list" => State::Pick(n.num("selected").map(|v| v as usize).or_else(|| Self::item_of_value(n))),
+            "charmap" => State::Chars(CharMap::default()),
+            "keyboard" => State::Keys(Keys::default()),
             _ => return,
         };
         self.state.insert(i, s);
+    }
+
+    /// The item whose value (or label) is the `value` of a list (the first one there, of
+    /// `value="A|B"`).
+    fn item_of_value(n: &Node) -> Option<usize> {
+        let items = live::items_of(n.get("items").unwrap_or(""));
+        n.get("value")?.split('|').find_map(|w| items.iter().position(|(l, v)| v == w || l == w))
     }
 
     /// O título da tela (`<tela titulo="…">`), para a janela.
@@ -909,6 +937,8 @@ impl Form {
         }
         let h = self.fill_h.unwrap_or(f32::MAX);
         self.apply_variants(ui.available_width(), h);
+        self.poll_sources(ui);
+        self.apply_bindings();
         let pad = self.nodes[0].num("padding").unwrap_or(20.0);
         self.bottom_pad = pad;
         self.layout_problems.clear();
@@ -936,6 +966,7 @@ impl Form {
         }
         let _ = ui.alloc(w, h + 2.0 * pad);
         self.enter_clicks_default(ui);
+        self.run_actions(ui);
         // Houve um evento: o app quase sempre muda a tela em resposta (depois do `show`),
         // e isso aparece já no próximo passe, sem esperar outro movimento do mouse.
         if !self.events.is_empty() {
@@ -1261,7 +1292,7 @@ impl Form {
                 // Its <segment>s (each one with its id, text, enabled and tooltip), or the `items`.
                 let kids: Vec<usize> = n.children.iter().copied().filter(|&c| !Self::hidden(&self.nodes[c])).collect();
                 let items: Vec<String> = if kids.is_empty() {
-                    n.get("items").unwrap_or("").split('|').map(str::to_string).collect()
+                    labels_of(n.get("items").unwrap_or(""))
                 } else {
                     kids.iter().map(|&c| self.nodes[c].get("text").unwrap_or("").to_string()).collect()
                 };
@@ -1405,7 +1436,7 @@ impl Form {
                 return ui.checkbox(v, &text).then_some(EventKind::Changed);
             }
             "radio" | "dropdown" => {
-                let items: Vec<String> = n.get("items").unwrap_or("").split('|').map(str::to_string).collect();
+                let items: Vec<String> = labels_of(n.get("items").unwrap_or(""));
                 let popup = n.tag == "dropdown";
                 let w = self.width(ui, n, 160.0);
                 let Some(State::Index(v)) = self.state.get_mut(&i) else { return None };
@@ -1424,7 +1455,7 @@ impl Form {
                 return ui.slider(v, min, max, w).then_some(EventKind::Changed);
             }
             "list" => {
-                let items: Vec<String> = n.get("items").unwrap_or("").split('|').filter(|s| !s.is_empty()).map(str::to_string).collect();
+                let items: Vec<String> = labels_of(n.get("items").unwrap_or(""));
                 let w = self.width(ui, n, ui.available_width());
                 let h = self.height(n, 160.0);
                 let Some(State::Pick(v)) = self.state.get_mut(&i) else { return None };
@@ -1462,6 +1493,9 @@ impl Form {
                     }
                 }
             }
+            "charmap" => return self.draw_charmap(ui, i),
+            "glyph" => self.draw_glyph(ui, i),
+            "keyboard" => return self.draw_keyboard(ui, i),
             "icon" => {
                 let s = n.num("size").unwrap_or(48.0);
                 let (w, h) = (self.width(ui, n, s), self.height(n, s));

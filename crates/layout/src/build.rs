@@ -75,6 +75,10 @@ struct Builder<'a, S: Source> {
 
 impl<S: Source> Builder<'_, S> {
     fn bad(&mut self, i: usize, k: &str, v: &str) {
+        // A binding (`@id`, `{@id}`): its value comes while the screen runs, not a fault.
+        if v.trim_start().starts_with('@') || v.contains("{@") {
+            return;
+        }
         self.problems.push(BuildProblem::BadValue { node: i, attr: k.into(), value: v.into() });
     }
 
