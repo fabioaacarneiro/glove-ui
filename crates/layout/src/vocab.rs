@@ -31,6 +31,7 @@ pub const TAG_ALIASES: &[(&str, &str)] = &[
     ("busca", "search"),
     ("texto", "textarea"),
     ("saida", "output"),
+    ("segmentos", "segmented"),
     ("caixa", "checkbox"),
     ("opcoes", "radio"),
     ("menu", "dropdown"),

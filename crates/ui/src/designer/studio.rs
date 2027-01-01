@@ -124,6 +124,7 @@ pub fn palette() -> Vec<(&'static str, Vec<(&'static str, &'static str)>)> {
                 ("checkbox", tr!("Caixa de marcar")),
                 ("radio", tr!("Opções")),
                 ("dropdown", tr!("Menu")),
+                ("segmented", tr!("Segmentos")),
                 ("slider", tr!("Deslizante")),
                 ("list", tr!("Lista")),
             ],
@@ -1935,7 +1936,20 @@ impl Studio {
         let testing = self.testing;
         let in_view = view.contains(p0) && !zbox.contains(p0);
         ui.c.set_clip(Some(vclip));
+        // A screen made for one look of Glove (`look` on the <screen>) is shown in that look,
+        // whatever the look of the editor: the classic one of an app with a screen for each look
+        // light in a dark editor, the modern dark one dark in a light one.
+        let look = self.form.as_ref().and_then(|f| f.nodes().first()).and_then(|n| n.attr("look")).and_then(look_theme);
         let body = ui.zoomed(z, |ui| {
+            let kept = look.map(|t| {
+                let before = (ui.theme, ui.c.dark_remap);
+                ui.theme = t;
+                ui.c.dark_remap = t.dark;
+                let grad = crate::paint::draw::set_grad_remap((t.dark, t.modern));
+                let style = (crate::paint::theme::modern(), crate::paint::theme::dark());
+                crate::paint::theme::set_style(t);
+                (before, grad, style)
+            });
             let wr = Rect::new(ox / z, oy / z + mbh, ww, wh - mbh);
             let body = self.window(ui, wr, &title);
             let lay = if show_mb { Some(self.menu_layout(ui, wr)) } else { None };
@@ -1962,6 +1976,14 @@ impl Studio {
             }
             ui.c.set_clip(Some(clip));
             let (_, ch) = ui.area_size(body, |ui| form.show(ui));
+            if let Some(((theme, remap), grad, (modern, dark))) = kept {
+                ui.theme = theme;
+                ui.c.dark_remap = remap;
+                crate::paint::draw::set_grad_remap(grad);
+                let mut t = theme.clone();
+                (t.modern, t.dark) = (modern, dark);
+                crate::paint::theme::set_style(&t);
+            }
             ui.c.set_clip(Some(vclip));
             if (ch - self.content_h).abs() > 0.5 {
                 self.content_h = ch;
@@ -3066,4 +3088,19 @@ impl Studio {
 /// The attribute names come from the static lists; the inspector gets them back as `&'static`.
 fn leak(k: &str) -> &'static str {
     TAGS.iter().flat_map(|(_, a)| a.iter()).chain(COMMON.iter()).chain(LAYOUT.iter()).copied().find(|a| *a == k).unwrap_or("id")
+}
+
+/// The theme of a `look` of a screen (`classic`, `modern`, `modern-dark`), made once.
+fn look_theme(look: &str) -> Option<&'static crate::paint::theme::Theme> {
+    use crate::paint::theme::{Theme, Variant};
+    thread_local! {
+        static THEMES: std::cell::RefCell<HashMap<&'static str, &'static Theme>> = Default::default();
+    }
+    let (key, variant) = match look.trim() {
+        "classic" => ("classic", Variant::Claro),
+        "modern" => ("modern", Variant::Moderno),
+        "modern-dark" => ("modern-dark", Variant::ModernoEscuro),
+        _ => return None,
+    };
+    Some(THEMES.with(|m| *m.borrow_mut().entry(key).or_insert_with(|| Box::leak(Box::new(Theme::new(variant))))))
 }

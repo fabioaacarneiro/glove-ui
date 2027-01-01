@@ -542,7 +542,7 @@ dependencies = [
 
 [[package]]
 name = "glove-config"
-version = "0.2.231"
+version = "0.2.232"
 dependencies = [
  "glove-i18n",
  "libc",
@@ -553,18 +553,18 @@ dependencies = [
 
 [[package]]
 name = "glove-i18n"
-version = "0.2.231"
+version = "0.2.232"
 
 [[package]]
 name = "glove-layout"
-version = "0.2.231"
+version = "0.2.232"
 dependencies = [
  "roxmltree",
 ]
 
 [[package]]
 name = "glove-paint"
-version = "0.2.231"
+version = "0.2.232"
 dependencies = [
  "ab_glyph",
  "glove-i18n",
@@ -579,7 +579,7 @@ dependencies = [
 
 [[package]]
 name = "glove-term"
-version = "0.2.231"
+version = "0.2.232"
 dependencies = [
  "alacritty_terminal",
  "glove-config",
@@ -589,7 +589,7 @@ dependencies = [
 
 [[package]]
 name = "glove-ui"
-version = "0.2.231"
+version = "0.2.232"
 dependencies = [
  "glib-unix",
  "glove-config",

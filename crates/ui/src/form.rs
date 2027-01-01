@@ -48,7 +48,7 @@ impl std::error::Error for FormError {}
 /// As tags que a tela conhece e os atributos próprios de cada uma (os comuns valem para
 /// todas: `id`, `visivel`, `ativo`, `dica`, `largura`, `altura`).
 pub const TAGS: &[(&str, &[&str])] = &[
-    ("screen", &["title", "spacing", "width", "height", "min-width", "min-height", "resizable", "resize"]),
+    ("screen", &["title", "spacing", "width", "height", "min-width", "min-height", "resizable", "resize", "look"]),
     ("constraints", &["padding"]),
     ("stack", &["gravity"]),
     ("guide", &["orientation", "position"]),
@@ -77,6 +77,9 @@ pub const TAGS: &[(&str, &[&str])] = &[
     ("checkbox", &["text", "checked"]),
     ("radio", &["items", "selected"]),
     ("dropdown", &["items", "selected"]),
+    // A row of segments, one of them chosen (the look of the tabs, without the pages: the code
+    // shows what goes with each one).
+    ("segmented", &["items", "selected"]),
     ("slider", &["min", "max", "value"]),
     ("list", &["items", "selected"]),
     ("progress", &["value"]),
@@ -138,6 +141,7 @@ pub fn choices(tag: &str, attr: &str) -> Option<Choices> {
         "orientation" | "direction" => Choices::Closed(&["vertical", "horizontal"]),
         "side" => Choices::Closed(&["start", "end", "top", "bottom"]),
         "role" => Choices::Closed(&["app", "window"]),
+        "look" => Choices::Closed(&["classic", "modern", "modern-dark"]),
         // Two of them together are allowed too ("start top").
         "gravity" | "align" => Choices::Open(ALIGN),
         "width" | "height" if tag != "screen" && tag != "variant" => Choices::Open(&["wrap", "fill", "match", "50%"]),
@@ -617,7 +621,7 @@ impl Form {
             "item" if n.get("checked").is_some() => State::Bool(n.yes("checked", false)),
             "slider" => State::Num(n.num("value").unwrap_or(n.num("min").unwrap_or(0.0))),
             "radio" | "dropdown" => State::Index(n.num("selected").map_or(0, |v| v as usize)),
-            "tabs" => State::Index(n.num("selected").map_or(0, |v| v as usize)),
+            "tabs" | "segmented" => State::Index(n.num("selected").map_or(0, |v| v as usize)),
             "list" => State::Pick(n.num("selected").map(|v| v as usize)),
             _ => return,
         };
@@ -1196,6 +1200,14 @@ impl Form {
                 return changed.then_some(EventKind::Changed);
             }
             "tab" => self.children(ui, i),
+            "segmented" => {
+                let items: Vec<String> = n.get("items").unwrap_or("").split('|').map(str::to_string).collect();
+                let refs: Vec<&str> = items.iter().map(String::as_str).collect();
+                let Some(State::Index(v)) = self.state.get_mut(&i) else { return None };
+                let changed = ui.tabs(v, &refs);
+                *v = (*v).min(items.len().saturating_sub(1));
+                return changed.then_some(EventKind::Changed);
+            }
             "label" if !node_style(&self.sheet, n, crate::formcss::State::Normal).is_empty() => {
                 let st = node_style(&self.sheet, n, crate::formcss::State::Normal);
                 self.styled_label(ui, i, &text, &st);

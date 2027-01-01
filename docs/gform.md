@@ -65,6 +65,7 @@ screen.set_text("forgot", "Ask the administrator");
 | `width`, `height` | number | The size of the window when it opens (`Form::window().size`). |
 | `min-width`, `min-height` | number | The smallest size of the window (`Form::window().min`). |
 | `resizable` | `yes` / `no` | Whether the window can change size (default `yes`). |
+| `look` | `classic` / `modern` / `modern-dark` | The look of Glove the screen is made for, in an app with a screen for each look. The designer of Glove Forms and Glove Code shows the screen in that look, whatever the look of the editor. Without it, the screen follows the look in use. |
 | `resize` | `layout`, `scale` | What happens when the window changes size (default `layout`). `layout`: the rules place the components again (an anchor to the end follows the end, a `match` widens). `scale`: the screen is laid out at its `width` × `height` and drawn larger or smaller with the window, all of it by the same factor (keys, letters, margins), in the middle; the background of the screen fills the rest. For a screen with a look of its own, like a calculator. |
 | `padding` | number | The space between the edge of the window and the content (default **20**). `0` lets a `<constraints>` reach the edge. |
 | `<variant>` children | — | Other values for other sizes (§10). |
@@ -341,11 +342,17 @@ changes the base attributes, never the ones of a variant.
 | `<checkbox>` | `text`, `checked` | `checked(id)` |
 | `<radio>` | `items="A\|B"`, `selected` | `selected(id)` |
 | `<dropdown>` | `items`, `selected` | `selected(id)` |
+| `<segmented>` | `items`, `selected` | `selected(id)`, `changed(id)` |
 | `<slider>` | `min`, `max`, `value` | `value(id)` |
 | `<list>` | `items`, `selected` | `selected(id)` |
 | `<progress>` | `value` (0…1) | — |
 | `<separator>` | — | — |
 | `<spacer>` | `size` | — |
+
+**`<segmented>`.** A row of segments, one of them chosen, in the look of the tabs. Unlike
+`<tabs>`, it holds no pages: the code shows what goes with each segment (the Network Utility
+has seven tools over the same address field and output, so its tools are a `<segmented>` and
+the code hides the options that are not of the tool chosen).
 
 **Enter.** Enter (or the Enter of the keypad) clicks the first `default="yes"` button drawn,
 as in a dialog: the address typed in a field runs what the field is for. It does not when the
