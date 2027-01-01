@@ -1017,3 +1017,21 @@ msgstr "{} Document"
 
 msgid "{} bytes"
 msgstr "{} bytes"
+
+msgid "subida"
+msgstr "ascent"
+
+msgid "maiúsculas"
+msgstr "capitals"
+
+msgid "altura do x"
+msgstr "x-height"
+
+msgid "linha de base"
+msgstr "baseline"
+
+msgid "descida"
+msgstr "descent"
+
+msgid "espaço"
+msgstr "space"
