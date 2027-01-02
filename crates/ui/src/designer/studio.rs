@@ -288,6 +288,17 @@ fn spring(ui: &mut Ui, a: (f32, f32), b: (f32, f32), horizontal: bool, col: crat
     ui.c.stroke(pb.finish(), &solid(col), w);
 }
 
+/// The edge under a header that stays over a list: a line, and while the list runs under
+/// it (scrolled), a soft shadow going down, so what is there is behind and not cut.
+fn header_edge(ui: &mut Ui, x: f32, y: f32, w: f32, line: crate::paint::Color, scrolled: bool) {
+    if scrolled {
+        for (k, a) in [34u8, 24, 15, 8, 3].iter().enumerate() {
+            ui.c.fill_rect(x, y + 1.0 + k as f32, w, 1.0, &solid(rgba(0, 0, 0, *a)));
+        }
+    }
+    ui.c.fill_rect(x, y, w, 1.0, &solid(line));
+}
+
 /// A color with another alpha.
 fn fade(c: crate::paint::Color, a: u8) -> crate::paint::Color {
     let u = c.to_color_u8();
@@ -1536,6 +1547,7 @@ impl Studio {
             ui.alloc(iw, used);
         });
         self.left_scroll = off;
+        header_edge(ui, body.x, body.y, body.w, t.separator, off > 0.5);
         if (used - self.left_h).abs() > 0.5 {
             self.left_h = used;
             ui.redraw = true;
@@ -1632,6 +1644,7 @@ impl Studio {
                 }
             }
         });
+        header_edge(ui, area.x, area.y, area.w, t.separator, off > 0.5);
         self.tree_scroll_set(off);
         if let Some(pl) = toggle_node {
             if !self.closed_nodes.remove(&pl) {
