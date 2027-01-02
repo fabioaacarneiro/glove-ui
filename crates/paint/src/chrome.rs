@@ -333,7 +333,7 @@ pub fn menubar(fonts: &Fonts, theme: &Theme, w: f32, titles: &[String], extras: 
     let modern = theme.modern;
     if modern {
         // Moderno: translúcida (o papel de parede aparece por trás), sem brilho nem linha forte.
-        c.fill_rect(0.0, 0.0, w, hb, &solid(if theme.dark { rgba(30, 30, 34, 178) } else { rgba(246, 246, 248, 196) }));
+        c.fill_rect(0.0, 0.0, w, hb, &solid(if theme.dark { rgba(30, 30, 34, 140) } else { rgba(246, 246, 248, 158) }));
         c.hline(0.0, hb - 1.0 / scale, w, if theme.dark { rgba(0, 0, 0, 90) } else { rgba(0, 0, 0, 30) });
     } else if claro {
         // Degradê brilhante e liso: branco, um pouco mais escuro no meio, branco de novo.
@@ -355,16 +355,17 @@ pub fn menubar(fonts: &Fonts, theme: &Theme, w: f32, titles: &[String], extras: 
         }
     };
 
-    let logo = (6.0, 34.0);
+    // The glove with the same room on both sides (from the edge and to the first title).
+    let logo = (14.0, 40.0);
     if open == Some(0) {
         hot(&mut c, logo.0, logo.1);
     }
     // Moderno: a luva chapada, preta (claro) ou branca (escuro); clássico: o gel.
     if modern {
         let cor = if theme.dark { Color::WHITE } else { Color::BLACK };
-        icons::logo_solid(&mut c, 11.0, 2.0, 18.0, cor);
+        icons::logo_solid(&mut c, 18.0, 2.0, 18.0, cor);
     } else {
-        icons::logo(&mut c, 11.0, 2.0, 18.0, theme.accent);
+        icons::logo(&mut c, 18.0, 2.0, 18.0, theme.accent);
     }
 
     let mut x = 40.0;
@@ -1066,7 +1067,7 @@ pub fn dock_shelf(theme: &Theme, layout: &DockLayout, scene: &DockScene, scale: 
             DockSide::Left => rrect(sx + inset, sy, sw - inset, sh, 14.0),
             DockSide::Right => rrect(sx, sy, sw - inset, sh, 14.0),
         };
-        c.fill(glass.clone(), &solid(if theme.dark { rgba(44, 44, 48, 170) } else { rgba(246, 246, 248, 150) }));
+        c.fill(glass.clone(), &solid(if theme.dark { rgba(44, 44, 48, 136) } else { rgba(246, 246, 248, 118) }));
         c.stroke(glass, &solid(if theme.dark { rgba(255, 255, 255, 44) } else { rgba(255, 255, 255, 150) }), 1.0 / scale);
         return Some(c);
     }
