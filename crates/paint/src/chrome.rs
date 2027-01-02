@@ -675,6 +675,9 @@ pub struct DockItem {
     pub separator_before: bool,
     /// Altura do pulo agora (app abrindo), em pontos.
     pub bounce: f32,
+    /// Deslocamento ao longo do Dock agora, em pontos: o ícone arrastado segue o mouse e o
+    /// que cede a vaga desliza até a nova.
+    pub slide: f32,
     /// Janela minimizada: o compositor desenha a miniatura viva no lugar do ícone.
     pub thumbnail: bool,
 }
@@ -965,6 +968,9 @@ fn icon_shadow(fonts: &Fonts, icon: icons::Icon, letter: Option<char>, size: f32
 pub struct DockScene {
     /// Retângulo da textura da prateleira (com as bordas finas em volta).
     pub shelf: (f32, f32, f32, f32),
+    /// O vidro do Moderno (relativo ao Dock) e o raio dos cantos: o que fica com o fundo
+    /// desfocado atrás.
+    pub glass: (f32, f32, f32, f32, f32),
     /// (item, x, y, lado) do quadrado do desenho de cada ícone (sem a margem da sombra).
     pub icons: Vec<(usize, f32, f32, f32)>,
     /// Canto de cada divisória.
@@ -989,12 +995,13 @@ pub fn dock_scene(fonts: &Fonts, items: &[DockItem], layout: &DockLayout, hover:
     let (x0, y0) = ((sx - 2.0).max(0.0), (sy - 2.0).max(0.0));
     let (x1, y1) = ((sx + sw + 2.0).min(layout.width as f32), (sy + sh + 2.0).min(layout.height as f32));
     let modern = crate::theme::modern();
-    let mut sc = DockScene { shelf: (x0, y0, x1 - x0, y1 - y0), icons: Vec::new(), separators: Vec::new(), indicators: Vec::new(), label: None, name: String::new() };
+    let mut sc = DockScene { shelf: (x0, y0, x1 - x0, y1 - y0), glass: dock_glass(layout), icons: Vec::new(), separators: Vec::new(), indicators: Vec::new(), label: None, name: String::new() };
     for (i, (it, &(x, y, s))) in items.iter().zip(&layout.items).enumerate() {
         if it.separator_before {
             sc.separators.push(if side.vertical() { (sx, y - DOCK_GAP / 2.0 - DOCK_SEP / 2.0) } else { (x - DOCK_GAP / 2.0 - DOCK_SEP / 2.0, sy) });
         }
         // App abrindo: o ícone pula para longe da borda (até o fim do Dock, no máximo).
+        let (x, y) = if side.vertical() { (x, y + it.slide) } else { (x + it.slide, y) };
         let (x, y) = match side {
             DockSide::Bottom => (x, y - it.bounce.clamp(0.0, (y - 2.0).max(0.0))),
             DockSide::Left => (x + it.bounce.clamp(0.0, (layout.width as f32 - x - s - 2.0).max(0.0)), y),
@@ -1047,6 +1054,17 @@ pub fn dock_scene(fonts: &Fonts, items: &[DockItem], layout: &DockLayout, hover:
 }
 
 /// A prateleira de vidro do Dock, do tamanho de `DockScene::shelf`.
+/// O vidro do Moderno, relativo ao Dock: (x, y, largura, altura, raio dos cantos).
+pub fn dock_glass(layout: &DockLayout) -> (f32, f32, f32, f32, f32) {
+    let (sx, sy, sw, sh) = layout.shelf;
+    let inset = 2.0;
+    match layout.side {
+        DockSide::Bottom => (sx, sy, sw, sh - inset, 14.0),
+        DockSide::Left => (sx + inset, sy, sw - inset, sh, 14.0),
+        DockSide::Right => (sx, sy, sw - inset, sh, 14.0),
+    }
+}
+
 pub fn dock_shelf(theme: &Theme, layout: &DockLayout, scene: &DockScene, scale: f32) -> Option<Canvas> {
     let (ox, oy, w, h) = scene.shelf;
     let mut c = gpu_canvas(w.max(1.0), h.max(1.0), scale)?;
@@ -1067,7 +1085,7 @@ pub fn dock_shelf(theme: &Theme, layout: &DockLayout, scene: &DockScene, scale: 
             DockSide::Left => rrect(sx + inset, sy, sw - inset, sh, 14.0),
             DockSide::Right => rrect(sx, sy, sw - inset, sh, 14.0),
         };
-        c.fill(glass.clone(), &solid(if theme.dark { rgba(44, 44, 48, 136) } else { rgba(246, 246, 248, 118) }));
+        c.fill(glass.clone(), &solid(if theme.dark { rgba(44, 44, 48, 112) } else { rgba(246, 246, 248, 96) }));
         c.stroke(glass, &solid(if theme.dark { rgba(255, 255, 255, 44) } else { rgba(255, 255, 255, 150) }), 1.0 / scale);
         return Some(c);
     }
@@ -1531,7 +1549,7 @@ mod tests {
     #[test]
     fn a_long_name_fits_in_the_dock() {
         let Some(f) = Fonts::load_system() else { return };
-        let item = |label: String| DockItem { icon: Icon::from_name("folder"), label, letter: None, running: false, separator_before: false, bounce: 0.0, thumbnail: false };
+        let item = |label: String| DockItem { icon: Icon::from_name("folder"), label, letter: None, running: false, separator_before: false, bounce: 0.0, slide: 0.0, thumbnail: false };
         let long = "winetricks — ".repeat(17) + "Mozilla Firefox";
         for count in [1, 2, 20] {
             let items: Vec<DockItem> = (0..count).map(|_| item(long.clone())).collect();
@@ -1557,7 +1575,7 @@ mod tests {
     #[test]
     fn magnification_does_not_wobble() {
         let items: Vec<DockItem> = (0..16)
-            .map(|i| DockItem { icon: Icon::from_name("folder"), label: format!("{i}"), letter: None, running: false, separator_before: i == 14, bounce: 0.0, thumbnail: false })
+            .map(|i| DockItem { icon: Icon::from_name("folder"), label: format!("{i}"), letter: None, running: false, separator_before: i == 14, bounce: 0.0, slide: 0.0, thumbnail: false })
             .collect();
         let first = dock_layout(&items, Some(500.0), 1.0, DOCK_BASE, DOCK_MAX);
         let mut big = 0.0f32;
