@@ -70,7 +70,7 @@ pub const TAGS: &[(&str, &[&str])] = &[
     ("title", &["text", "color"]),
     ("small", &["text", "color"]),
     ("paragraph", &["text"]),
-    ("button", &["text", "default", "action", "target", "value"]),
+    ("button", &["text", "default", "action", "target", "value", "what", "delay", "open"]),
     ("field", &["value"]),
     ("password", &["value"]),
     ("search", &["value", "placeholder"]),
@@ -108,7 +108,7 @@ pub const TAGS: &[(&str, &[&str])] = &[
     // The style of the screen: a small CSS (`formcss`), right inside `<screen>`: in a file of
     // its own (`src`, from the folder of the screen) or as the text of the tag.
     ("style", &["src"]),
-    ("item", &["text", "shortcut", "checked", "action", "target", "value"]),
+    ("item", &["text", "shortcut", "checked", "action", "target", "value", "what", "delay", "open"]),
 ];
 
 /// The tags of the menus: the attributes of the layout do not go in them.
@@ -155,7 +155,11 @@ pub fn choices(tag: &str, attr: &str) -> Option<Choices> {
         "side" => Choices::Closed(&["start", "end", "top", "bottom"]),
         "role" => Choices::Closed(&["app", "window"]),
         "look" => Choices::Closed(&["classic", "modern", "modern-dark"]),
-        "action" => Choices::Closed(&["copy", "clear", "select", "type", "close"]),
+        "action" => Choices::Closed(&["copy", "clear", "select", "type", "close", "screenshot"]),
+        // The picture of `action="screenshot"` (a binding too: `what="@what"`).
+        "what" => Choices::Open(&["area", "window", "screen"]),
+        "delay" => Choices::Open(&["0", "5", "10"]),
+        "open" => Choices::Open(YES_NO),
         "layout" if tag == "keyboard" => Choices::Closed(&["auto", "br", "us"]),
         "lines" | "seconds" | "numbers" => Choices::Closed(YES_NO),
         "copy" if tag == "charmap" => Choices::Closed(&["double", "no"]),

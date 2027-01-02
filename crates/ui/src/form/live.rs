@@ -274,6 +274,21 @@ impl Form {
             let value = n.get("value").unwrap_or("").to_string();
             match action.as_str() {
                 "close" => ui.close = true,
+                "screenshot" => {
+                    // `what`: area (drag), window (click) or screen; `delay`: seconds; `open`: in
+                    // the Viewer to draw on it (yes when not said). Each one a binding too.
+                    let attr = |k: &str| n.get(k).map(|r| self.resolve(r).unwrap_or_else(|| r.to_string()));
+                    let what = attr("what").unwrap_or_default();
+                    let ms = (attr("delay").and_then(|d| d.trim().parse::<f64>().ok()).unwrap_or(0.0).max(0.0) * 1000.0) as u64;
+                    let open = attr("open").is_none_or(|o| truthy(&o));
+                    match what.trim() {
+                        "window" => ui.request_screenshot_window_in(ms, open),
+                        // The window closes first: it is not in the picture.
+                        "screen" => ui.request_screenshot(ms.max(400), open),
+                        _ => ui.request_screenshot_area_in(ms, open),
+                    }
+                    ui.close = true;
+                }
                 "copy" => {
                     if let Some(t) = targets.iter().find(|t| self.shown(t) && !self.value_of(t).is_empty()) {
                         ui.copy(&self.value_of(t));

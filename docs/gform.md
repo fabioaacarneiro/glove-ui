@@ -663,6 +663,7 @@ label) when the screen opens.
 | `select` | chooses in the `target` the item whose value, label or position is `value` |
 | `type` | types `value` at the end of the `target` field |
 | `close` | closes the window |
+| `screenshot` | takes a picture and closes the window: `what` (`area` to drag, `window` to click, `screen`), `delay` (seconds), `open` (`yes`: in the Viewer, to draw on it); each one a binding too (`what="@what"`). Glove saves it in Pictures and copies it |
 
 **Sources.** `source="fonts"` fills a list or dropdown with the font families installed (read
 in a thread). `refresh(id, Some("Family"))` reads it again and chooses one.
